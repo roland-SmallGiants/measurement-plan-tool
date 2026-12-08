@@ -9,7 +9,28 @@ const STAGES = ['Discover', 'Consider', 'Apply', 'Convert'];
 const ARROW = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg>';
 const state = { me: null, tax: null, plan: null, filters: { stage: '', status: '', q: '' } };
 
+let pending = 0;
+function busy(delta) {
+  pending += delta;
+  let el = document.getElementById('busy');
+  if (!el) {
+    el = document.createElement('span');
+    el.id = 'busy';
+    el.className = 'busy';
+    el.setAttribute('role', 'status');
+    document.querySelector('.topbar').insertBefore(el, document.getElementById('user'));
+  }
+  el.textContent = pending > 0 ? 'Saving…' : '';
+  document.body.classList.toggle('is-busy', pending > 0);
+}
+
 async function api(path, opts = {}) {
+  const write = opts.method && opts.method !== 'GET';
+  if (write) busy(1);
+  try { return await request(path, opts); } finally { if (write) busy(-1); }
+}
+
+async function request(path, opts = {}) {
   const o = { ...opts, headers: { ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}) } };
   if (o.body && !(o.body instanceof FormData)) o.body = JSON.stringify(o.body);
   const r = await fetch(path, o);
@@ -105,9 +126,10 @@ function newPlanDialog() {
     d.remove();
     if (d.returnValue !== 'ok') return;
     try {
+      $app.innerHTML = '<div class="card"><h2>Creating plan…</h2><p class="muted">Setting up the journey and taxonomy. This takes a few seconds.</p></div>';
       const plan = await api('/api/plans', { method: 'POST', body: Object.fromEntries(f) });
       location.hash = '#/plan/' + plan.plan_id;
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { toast('Could not create the plan: ' + e.message, true); plansView(); }
   });
 }
 

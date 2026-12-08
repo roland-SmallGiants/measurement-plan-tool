@@ -85,6 +85,22 @@ export async function insert(table, row) {
   await query(sql, r, typesFor(table, r));
 }
 
+/** Insert several rows of one table in a single DML statement (one BigQuery job). */
+export async function insertMany(table, rows) {
+  if (!rows.length) return;
+  const cleaned = rows.map(r => clean(table, r));
+  const cols = [...new Set(cleaned.flatMap(r => Object.keys(r)))];
+  const params = {};
+  const types = {};
+  const values = cleaned.map((r, i) => '(' + cols.map(c => {
+    const k = `${c}_${i}`;
+    params[k] = r[c] ?? null;
+    types[k] = SCHEMA[table].cols[c];
+    return '@' + k;
+  }).join(', ') + ')');
+  await query(`INSERT INTO ${T(table)} (${cols.join(', ')}) VALUES ${values.join(', ')}`, params, types);
+}
+
 /** Update the given fields of one row by key. */
 export async function update(table, keyValue, fields) {
   const key = SCHEMA[table].key;
@@ -97,14 +113,10 @@ export async function update(table, keyValue, fields) {
   await query(sql, params, { ...typesFor(table, r), __key: 'STRING' });
 }
 
-export async function log(user, plan_id, entity, entity_id, action, payload) {
-  // Changelog failures must never block a save.
-  try {
-    await insert('changelog', {
-      ts: new Date(), user_email: user, plan_id, entity, entity_id, action,
-      payload_json: payload === undefined ? null : JSON.stringify(payload)
-    });
-  } catch (e) {
-    console.error('changelog insert failed', e.message);
-  }
+// Changelog writes run in the background: they never block or fail a save.
+export function log(user, plan_id, entity, entity_id, action, payload) {
+  insert('changelog', {
+    ts: new Date(), user_email: user, plan_id, entity, entity_id, action,
+    payload_json: payload === undefined ? null : JSON.stringify(payload)
+  }).catch(e => console.error('changelog insert failed', e.message));
 }

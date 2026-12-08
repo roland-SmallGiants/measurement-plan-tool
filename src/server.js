@@ -3,7 +3,7 @@ import multer from 'multer';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
-import { query, insert, update, log, T } from './bq.js';
+import { query, insert, insertMany, update, log, T } from './bq.js';
 import { iapUser, isTaxonomyAdmin } from './auth.js';
 import { saveScreenshot, streamScreenshot } from './storage.js';
 import { toCsv, toGtmSpec } from './export.js';
@@ -120,13 +120,10 @@ app.post('/api/plans', wrap(async (req, res) => {
   await insert('plans', plan);
   // Start every plan with the usual journey skeleton, so the journey view is never empty.
   const skeleton = (b.stages && b.stages.length ? b.stages : ['Discover', 'Consider', 'Apply', 'Convert']);
-  let i = 0;
-  for (const stage of skeleton) {
-    await insert('pages', {
-      page_id: id(), plan_id: plan.plan_id, name: stage === 'Discover' ? 'Home' : `${stage} page`, url_pattern: '/',
-      stage, position: i++, updated_by: req.user, updated_at: now(), deleted: false
-    });
-  }
+  await insertMany('pages', skeleton.map((stage, i) => ({
+    page_id: id(), plan_id: plan.plan_id, name: stage === 'Discover' ? 'Home' : `${stage} page`, url_pattern: '/',
+    stage, position: i, updated_by: req.user, updated_at: now(), deleted: false
+  })));
   await log(req.user, plan.plan_id, 'plan', plan.plan_id, 'create', b);
   res.status(201).json(plan);
 }));
@@ -201,6 +198,11 @@ app.get('/api/screenshot', (req, res) => streamScreenshot(String(req.query.path 
 
 // ---------- events ----------
 
+// "Last updated" on the plan is cosmetic, so it is written in the background.
+function touchPlan(planId, user) {
+  update('plans', planId, { updated_by: user, updated_at: now() }).catch(e => console.error('touchPlan failed', e.message));
+}
+
 const EVENT_FIELDS = ['page_id', 'name', 'trigger_desc', 'business_question', 'kpi', 'status', 'pin_x', 'pin_y', 'params', 'owner', 'destinations', 'notes', 'position'];
 const STATUSES = ['to_build', 'live', 'validated', 'needs_approval'];
 
@@ -237,7 +239,7 @@ app.post('/api/plans/:id/events', wrap(async (req, res) => {
     event_id: id(), plan_id: req.params.id, updated_by: req.user, updated_at: now(), deleted: false
   };
   await insert('events', ev);
-  await update('plans', req.params.id, { updated_by: req.user, updated_at: now() });
+  touchPlan(req.params.id, req.user);
   await log(req.user, req.params.id, 'event', ev.event_id, 'create', req.body);
   res.status(201).json({ event: ev, check });
 }));
@@ -247,7 +249,7 @@ app.patch('/api/events/:id', wrap(async (req, res) => {
   if (!ev) return res.status(404).json({ error: 'Event not found' });
   const { fields, check } = await prepareEvent(ev.plan_id, req.body);
   await update('events', req.params.id, { ...fields, updated_by: req.user, updated_at: now() });
-  await update('plans', ev.plan_id, { updated_by: req.user, updated_at: now() });
+  touchPlan(ev.plan_id, req.user);
   await log(req.user, ev.plan_id, 'event', req.params.id, 'update', req.body);
   res.json({ ok: true, fields, check });
 }));

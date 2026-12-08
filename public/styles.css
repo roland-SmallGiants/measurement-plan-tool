@@ -28,6 +28,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .topbar nav { display: flex; gap: 4px; }
 .topbar nav a { color: var(--periwinkle); text-decoration: none; padding: 8px 14px; border-radius: 999px; font-weight: 600; font-size: 14px; }
 .topbar nav a.active, .topbar nav a:hover { color: #fff; background: rgba(255,255,255,.12); }
+.topbar .busy { margin-left: auto; color: var(--amber); font-size: 13px; font-weight: 600; }
+.topbar .busy:empty { display: none; }
+.topbar .busy + .user { margin-left: 16px; }
+body.is-busy .btn.primary { opacity: .6; pointer-events: none; }
 .topbar .user { margin-left: auto; color: var(--periwinkle); font-size: 13px; }
 
 main { padding: 28px 32px 64px; max-width: 1440px; margin: 0 auto; }
