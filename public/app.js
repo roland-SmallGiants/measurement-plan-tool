@@ -6,6 +6,9 @@ const $overlay = document.getElementById('overlay');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const STATUS = { to_build: 'To build', live: 'Live', validated: 'Validated', needs_approval: 'Needs approval' };
 const STAGES = ['Discover', 'Consider', 'Apply', 'Convert'];
+const CONV = { macro: 'Macro conversion', micro: 'Micro conversion' };
+const convPill = t => t ? `<span class="pill conv-${esc(t)}">${esc(CONV[t] || t)}</span>` : '';
+const CRAWL_LABEL = { queued: 'Starting the crawler…', crawling: 'Crawling the site…', analysing: 'Claude is drafting the plan…', done: 'Ready for review', failed: 'Failed' };
 const ARROW = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg>';
 const state = { me: null, tax: null, plan: null, filters: { stage: '', status: '', q: '' } };
 
@@ -59,8 +62,10 @@ function setNav(name) {
 }
 
 // ---------- router ----------
+let pollTimer = null;
 async function route() {
   closeDrawer();
+  clearTimeout(pollTimer);
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   try {
     if (!state.me) {
@@ -68,6 +73,8 @@ async function route() {
       document.getElementById('user').textContent = state.me.email;
     }
     if (parts[0] === 'taxonomy') return taxonomyView(parts[1]);
+    if (parts[0] === 'new-from-url') return newFromUrlView();
+    if (parts[0] === 'crawl' && parts[1]) return crawlView(parts[1]);
     if (parts[0] === 'plan' && parts[1]) {
       await loadPlan(parts[1]);
       if (parts[2] === 'page' && parts[3]) return pageView(parts[3]);
@@ -91,7 +98,8 @@ async function plansView() {
   const plans = await api('/api/plans');
   $app.innerHTML = `
     <div class="row"><h1>Measurement plans</h1><span class="spacer"></span>
-      <button class="btn primary" id="new-plan">+ New plan</button></div>
+      <button class="btn" id="new-plan">+ Empty plan</button>
+      <a class="btn primary" href="#/new-from-url">+ New plan from URL</a></div>
     <p class="muted">Every plan follows the taxonomy of its market profile.</p>
     <div class="grid" style="margin-top:16px">
       ${plans.length ? plans.map(p => `
@@ -159,9 +167,13 @@ function planHeader(tab) {
       <div class="stat"><span class="muted">Needs approval</span><b>${c('needs_approval')}</b></div>
       <div class="stat bridge"><span class="muted">Validated</span><b>${c('validated')}</b></div>
     </div>
+    ${state.plan.crawl ? `<div class="card row no-print" style="margin-bottom:8px;padding:12px 16px">
+      <span><b>AI draft</b> · ${state.plan.crawl.status === 'done' ? `${Number(state.plan.crawl.pending)} suggestions to review` : esc(CRAWL_LABEL[state.plan.crawl.status] || state.plan.crawl.status)}</span>
+      <span class="spacer"></span><a class="btn" href="#/crawl/${esc(state.plan.crawl.crawl_id)}">Open review</a></div>` : ''}
     <nav class="tabs" aria-label="Plan views">
       <a href="#/plan/${id}/journey" class="${tab === 'journey' ? 'active' : ''}">Journey</a>
       <a href="#/plan/${id}/spec" class="${tab === 'spec' ? 'active' : ''}">Spec sheet</a>
+      <a href="#/plan/${id}/kpis" class="${tab === 'kpis' ? 'active' : ''}">KPIs</a>
       <a href="#/plan/${id}/log" class="${tab === 'log' ? 'active' : ''}">Changelog</a>
       <a href="#/plan/${id}/settings" class="${tab === 'settings' ? 'active' : ''}">Settings</a>
     </nav>`;
@@ -171,6 +183,7 @@ async function planView(tab) {
   setNav('plans');
   let body = '';
   if (tab === 'spec') body = specHtml();
+  else if (tab === 'kpis') body = kpiHtml();
   else if (tab === 'log') body = await logHtml();
   else if (tab === 'settings') body = settingsHtml();
   else body = journeyHtml();
@@ -224,7 +237,7 @@ function specHtml() {
       </select>
     </div>
     <div class="table-wrap"><table>
-      <thead><tr><th>Screenshot</th><th>Event</th><th>Trigger</th><th>Parameters</th><th>KPI</th><th>Owner</th><th>Status</th></tr></thead>
+      <thead><tr><th>Screenshot</th><th>Event</th><th>Trigger</th><th>Parameters</th><th>KPI</th><th>Conversion</th><th>Owner</th><th>Status</th></tr></thead>
       <tbody>${rows.map(e => {
         const pg = pageById.get(e.page_id);
         return `<tr class="clickable" data-ev="${esc(e.event_id)}" tabindex="0">
@@ -233,10 +246,34 @@ function specHtml() {
           <td style="max-width:260px">${esc(e.trigger_desc)}</td>
           <td><code class="muted">${esc(params(e).map(p => p.name).join(', '))}</code></td>
           <td>${esc(e.kpi)}</td>
+          <td>${convPill(e.conversion_type)}</td>
           <td class="muted">${esc(e.owner)}</td>
           <td>${pill(e.status)}</td></tr>`;
-      }).join('') || '<tr><td colspan="7" class="muted">No events match.</td></tr>'}</tbody>
+      }).join('') || '<tr><td colspan="8" class="muted">No events match.</td></tr>'}</tbody>
     </table></div>`;
+}
+
+function kpiHtml() {
+  const { pages, events } = state.plan;
+  const pageById = new Map(pages.map(p => [p.page_id, p]));
+  const section = (type, title, intro) => {
+    const list = events.filter(e => e.conversion_type === type);
+    return `<section class="card" style="margin-bottom:16px">
+      <div class="row"><h2>${title}</h2><span class="pill conv-${type}">${list.length}</span></div>
+      <p class="muted" style="margin:4px 0 12px">${intro}</p>
+      ${list.length ? `<div class="table-wrap" style="border:1px solid var(--hairline)"><table style="min-width:700px">
+        <thead><tr><th>Event</th><th>KPI</th><th>Page</th><th>Business question</th><th>Status</th></tr></thead>
+        <tbody>${list.map(e => `<tr class="clickable" data-ev="${esc(e.event_id)}" tabindex="0">
+          <td><code><b>${esc(e.name)}</b></code></td><td>${esc(e.kpi) || '<span class="muted">No KPI yet</span>'}</td>
+          <td class="muted">${esc(pageById.get(e.page_id)?.name || '')}</td><td>${esc(e.business_question)}</td><td>${pill(e.status)}</td></tr>`).join('')}</tbody>
+      </table></div>` : '<p class="muted">None yet. Open an event and set Conversion.</p>'}
+    </section>`;
+  };
+  const other = events.filter(e => !e.conversion_type && e.kpi);
+  return section('macro', 'Macro conversions', 'The business goals themselves, e.g. a submitted application or lead. Marked as key events in GA4.')
+    + section('micro', 'Micro conversions', 'Meaningful steps towards a macro conversion, e.g. starting an application, using filters, a download or click to call.')
+    + (other.length ? `<section class="card"><h2>Other KPIs</h2><p class="muted" style="margin:4px 0 12px">Events with a KPI that are not a conversion.</p>
+      ${other.map(e => `<button class="ev-line" data-ev="${esc(e.event_id)}"><code>${esc(e.name)}</code> <span class="muted">· ${esc(e.kpi)}</span></button>`).join('')}</section>` : '');
 }
 
 async function logHtml() {
@@ -388,8 +425,12 @@ function openEventEditor(ev, defaults = {}) {
         <label class="f full">Trigger<textarea name="trigger_desc">${esc(e.trigger_desc)}</textarea></label>
         <label class="f full">Business question<input name="business_question" value="${esc(e.business_question)}"></label>
         <label class="f">KPI<input name="kpi" value="${esc(e.kpi)}"></label>
+        <label class="f">Conversion<select name="conversion_type">
+          <option value="" ${!e.conversion_type ? 'selected' : ''}>Not a conversion</option>
+          <option value="micro" ${e.conversion_type === 'micro' ? 'selected' : ''}>Micro conversion</option>
+          <option value="macro" ${e.conversion_type === 'macro' ? 'selected' : ''}>Macro conversion (key event)</option></select></label>
         <label class="f">Owner<input name="owner" value="${esc(e.owner)}"></label>
-        <label class="f full">Destinations<input name="destinations" value="${esc(e.destinations)}"></label>
+        <label class="f">Destinations<input name="destinations" value="${esc(e.destinations)}"></label>
         <div class="full">
           <div class="row"><h3>Parameters</h3><span class="spacer"></span><button type="button" class="btn" id="req-params">Add required</button><button type="button" class="btn" id="add-param">+ Parameter</button></div>
           <table class="params-table"><tbody id="params"></tbody></table>
@@ -467,6 +508,147 @@ function openEventEditor(ev, defaults = {}) {
     await loadPlan(plan.plan_id, true);
     route();
   }
+}
+
+
+// ---------- new plan from URL ----------
+const pretty = s => s.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+
+function newFromUrlView() {
+  setNav('plans');
+  const profiles = state.tax.profiles.filter(p => p.profile_id !== 'core');
+  let profile = profiles[0];
+  const focus = new Set();
+
+  function render() {
+    $app.innerHTML = `
+      <a class="muted" href="#/">← Plans</a>
+      <h1 style="margin:8px 0 4px">Start a plan from a website</h1>
+      <p class="muted" style="max-width:680px">We crawl the site, group pages into templates, take screenshots, check the tracking that is already live and let Claude draft events in your taxonomy. You review every suggestion before it goes into the plan.</p>
+      <form class="card form-grid" id="url-form" style="max-width:880px;margin-top:16px">
+        <label class="f">Website URL<input name="site_url" type="url" required placeholder="https://werkenbij.client.nl"></label>
+        <label class="f">Client<input name="client" required></label>
+        <label class="f">Plan title<input name="title" placeholder="Werken-bij site"></label>
+        <label class="f">Market profile (taxonomy)
+          <select name="profile_id" id="profile">${profiles.map(p => `<option value="${esc(p.profile_id)}" ${p.profile_id === profile.profile_id ? 'selected' : ''}>${esc(p.name)} · v${p.version}</option>`).join('')}</select></label>
+        <fieldset class="full" style="border:none;padding:0;margin:0">
+          <legend class="muted" style="font-weight:600;margin-bottom:8px">What should the plan focus on?</legend>
+          <div class="row">${profile.objects.map(o => `<button type="button" class="chip ${focus.has(o.name) ? 'on' : ''}" data-focus="${esc(o.name)}" aria-pressed="${focus.has(o.name)}">${esc(pretty(o.name))}</button>`).join('')}</div>
+        </fieldset>
+        <label class="f full">Hints for Claude
+          <textarea name="hints" rows="4" placeholder="Main goal is more applications for technical roles. The ATS is Recruitee; applying redirects there. They want to know which vacancy filters candidates use. Ignore the blog."></textarea>
+          <span class="muted" style="font-weight:500">Brief it like a colleague: goals, KPIs, tools, what to skip.</span></label>
+        <label class="f">GTM container (optional)<input name="gtm_id" placeholder="GTM-XXXXXXX"></label>
+        <label class="f">Max pages to crawl<input name="max_pages" type="number" min="1" max="200" value="60"></label>
+        <label class="f full">Skip paths<input name="skip_paths" placeholder="/blog/*, /en/*"></label>
+        <label class="full row" style="background:var(--surface);border-radius:8px;padding:12px 14px;font-size:14px">
+          <input type="checkbox" name="permission" required style="width:20px;height:20px">
+          <span>The client has given permission to crawl this site. We crawl slowly, follow robots.txt and stay within the limits above.</span></label>
+        <div class="row full"><span class="muted">Takes a few minutes. You can leave this page; the plan shows when the draft is ready.</span><span class="spacer"></span>
+          <button class="btn primary">Start crawl</button></div>
+      </form>`;
+    document.getElementById('profile').onchange = e => { profile = profiles.find(p => p.profile_id === e.target.value); focus.clear(); keep(); render(); restore(); };
+    $app.querySelectorAll('[data-focus]').forEach(b => b.onclick = () => { focus.has(b.dataset.focus) ? focus.delete(b.dataset.focus) : focus.add(b.dataset.focus); keep(); render(); restore(); });
+    const form = document.getElementById('url-form');
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(form));
+      body.permission = !!form.elements.permission.checked;
+      body.focus = [...focus].map(pretty);
+      body.max_pages = Number(body.max_pages);
+      try {
+        const r = await api('/api/crawls', { method: 'POST', body });
+        location.hash = '#/crawl/' + r.crawl_id;
+      } catch (err) { toast(err.message, true); }
+    };
+  }
+  // Keep typed values when the form re-renders after a chip click.
+  let saved = {};
+  const keep = () => { const f = document.getElementById('url-form'); if (f) saved = Object.fromEntries(new FormData(f)); };
+  const restore = () => { const f = document.getElementById('url-form'); for (const [k, v] of Object.entries(saved)) if (f.elements[k] && k !== 'profile_id' && f.elements[k].type !== 'checkbox') f.elements[k].value = v; if (saved.permission) f.elements.permission.checked = true; };
+  render();
+}
+
+// ---------- crawl progress & review ----------
+async function crawlView(crawlId, pageFilter = '') {
+  setNav('plans');
+  const data = await api('/api/crawls/' + crawlId);
+  const { crawl, suggestions, pages } = data;
+  const running = !['done', 'failed'].includes(crawl.status);
+  const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+  const existing = (() => { try { return JSON.parse(crawl.existing_json || '{}'); } catch { return {}; } })();
+  const decided = suggestions.filter(s => s.status !== 'pending').length;
+  const validPending = suggestions.filter(s => s.status === 'pending' && s.naming_verdict === 'valid').length;
+  const stages = [
+    ['Crawl', `${Number(crawl.pages_found) || 0} pages`, crawl.status === 'queued' ? 5 : ['crawling'].includes(crawl.status) ? Math.min(95, pct(crawl.pages_found, crawl.max_pages)) : 100],
+    ['Templates', crawl.templates_found ? `${crawl.templates_found} found` : '—', ['analysing', 'done'].includes(crawl.status) ? 100 : 0],
+    ['Existing tracking', (existing.tag_ids || []).length ? existing.tag_ids.join(', ') : (crawl.existing_json ? 'none found' : '—'), crawl.existing_json ? 100 : 0],
+    ['AI draft', `${Number(crawl.templates_analysed) || 0} of ${Number(crawl.templates_total) || 0} pages`, crawl.status === 'done' ? 100 : pct(crawl.templates_analysed, crawl.templates_total)],
+    ['Your review', `${decided} of ${suggestions.length} done`, pct(decided, suggestions.length)]
+  ];
+  const pageById = new Map(pages.map(p => [p.page_id, p]));
+  const shown = suggestions.filter(s => !pageFilter || s.page_id === pageFilter);
+  const card = s => {
+    const prm = (() => { try { return JSON.parse(s.params_json || '[]'); } catch { return []; } })();
+    const issues = (() => { try { return JSON.parse(s.param_issues_json || '[]'); } catch { return []; } })();
+    const tag = s.already_live ? '<span class="pill st-live">Already live</span>' : s.naming_verdict === 'new_term' ? '<span class="pill st-needs_approval">New term</span>' : '<span class="pill v-valid">Fits taxonomy</span>';
+    return `<article class="card sugg ${esc(s.status)}">
+      <div class="row"><code style="font-size:16px;font-weight:700">${esc(s.name)}</code>${tag}${convPill(s.conversion_type)}<span class="muted">${esc(pageById.get(s.page_id)?.name || '')}</span></div>
+      <div>${esc(s.trigger_desc)}</div>
+      <div class="muted"><b>Why:</b> ${esc(s.reason)}</div>
+      ${s.kpi ? `<div class="muted"><b>KPI:</b> ${esc(s.kpi)}</div>` : ''}
+      <code class="muted">${esc(prm.map(p => p.name + (p.value_example ? ' = ' + p.value_example : '')).join(', '))}</code>
+      ${issues.length ? `<div>${issues.map(i => `<div class="issue ${esc(i.level)}">${esc(i.param ? i.param + ': ' : '')}${esc(i.msg)}</div>`).join('')}</div>` : ''}
+      <div class="row">${s.status === 'pending' ? `
+        <button class="btn dark" data-acc="${esc(s.suggestion_id)}">Accept</button>
+        <button class="btn" data-edit="${esc(s.suggestion_id)}">Accept &amp; edit</button>
+        <button class="btn ghost" data-rej="${esc(s.suggestion_id)}">Reject</button>`
+      : s.status === 'accepted' ? '<span class="pill v-valid">Accepted</span>'
+      : `<span class="pill v-invalid">Rejected</span><button class="btn ghost" data-reopen="${esc(s.suggestion_id)}">Undo</button>`}</div>
+    </article>`;
+  };
+
+  $app.innerHTML = `
+    <a class="muted" href="#/plan/${esc(crawl.plan_id)}">← Plan</a>
+    <div class="row" style="margin:8px 0 16px">
+      <div><span class="muted">${esc(crawl.site_url)}</span><h1>${running ? esc(CRAWL_LABEL[crawl.status]) : crawl.status === 'failed' ? 'The crawl failed' : 'Review the draft plan'}</h1></div>
+      <span class="spacer"></span>
+      ${crawl.status === 'done' ? `<button class="btn" id="accept-valid" ${validPending ? '' : 'disabled'}>Accept all that fit the taxonomy (${validPending})</button>
+      <a class="btn primary" href="#/plan/${esc(crawl.plan_id)}">Open plan</a>` : ''}
+    </div>
+    ${crawl.message ? `<div class="card" style="background:var(--err-bg);color:var(--err-ink);margin-bottom:16px">${esc(crawl.message)}</div>` : ''}
+    <ol class="progress">${stages.map(([t, d, p]) => `<li><div class="bar"><i style="width:${p}%"></i></div><b>${esc(t)}</b><span class="muted">${esc(d)}</span></li>`).join('')}</ol>
+    ${(existing.datalayer_events || []).length ? `<div class="card" style="margin:16px 0"><h3>Already in the dataLayer</h3><code class="muted">${existing.datalayer_events.map(e => esc(e.event) + (e.keys.length ? ' (' + esc(e.keys.join(', ')) + ')' : '')).join(' · ')}</code></div>` : ''}
+    ${crawl.status === 'done' || pages.length ? `
+    <div class="page-layout" style="margin-top:16px">
+      <nav class="tax-profiles" aria-label="Pages">
+        <button class="${!pageFilter ? 'on' : ''}" data-pf=""><b>All pages</b><span class="muted">${suggestions.length} suggestions</span></button>
+        ${pages.map(p => `<button class="${pageFilter === p.page_id ? 'on' : ''}" data-pf="${esc(p.page_id)}">
+          ${p.screenshot_path ? `<img class="mini-thumb" src="${shotUrl(p.screenshot_path)}" alt="" style="margin-bottom:6px">` : ''}
+          <b>${esc(p.name)}</b><span class="muted">${esc(p.url_pattern)} · ${suggestions.filter(s => s.page_id === p.page_id).length} suggestions</span></button>`).join('')}
+      </nav>
+      <section style="flex:999 1 600px;min-width:0;display:flex;flex-direction:column;gap:12px">${shown.map(card).join('') || '<p class="muted">No suggestions yet.</p>'}</section>
+    </div>` : ''}`;
+
+  if (running) pollTimer = setTimeout(() => { if (location.hash === '#/crawl/' + crawlId) crawlView(crawlId, pageFilter); }, 4000);
+  const reload = () => crawlView(crawlId, pageFilter);
+  $app.querySelectorAll('[data-pf]').forEach(b => b.onclick = () => crawlView(crawlId, b.dataset.pf));
+  $app.querySelectorAll('[data-acc]').forEach(b => b.onclick = async () => { try { await api(`/api/suggestions/${b.dataset.acc}/accept`, { method: 'POST' }); reload(); } catch (e) { toast(e.message, true); } });
+  $app.querySelectorAll('[data-rej]').forEach(b => b.onclick = async () => { await api(`/api/suggestions/${b.dataset.rej}/reject`, { method: 'POST' }); reload(); });
+  $app.querySelectorAll('[data-reopen]').forEach(b => b.onclick = async () => { await api(`/api/suggestions/${b.dataset.reopen}/reopen`, { method: 'POST' }); reload(); });
+  $app.querySelectorAll('[data-edit]').forEach(b => b.onclick = async () => {
+    try {
+      const r = await api(`/api/suggestions/${b.dataset.edit}/accept`, { method: 'POST' });
+      await loadPlan(crawl.plan_id, true);
+      openEventEditor(state.plan.events.find(e => e.event_id === r.event_id));
+    } catch (e) { toast(e.message, true); }
+  });
+  const av = document.getElementById('accept-valid');
+  if (av) av.onclick = async () => {
+    const r = await api(`/api/crawls/${crawlId}/accept-valid`, { method: 'POST' });
+    toast(`${r.accepted} suggestions added to the plan`);
+    reload();
+  };
 }
 
 // ---------- taxonomy ----------

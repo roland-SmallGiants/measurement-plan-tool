@@ -30,7 +30,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .topbar nav a.active, .topbar nav a:hover { color: #fff; background: rgba(255,255,255,.12); }
 .topbar .busy { margin-left: auto; color: var(--amber); font-size: 13px; font-weight: 600; }
 .topbar .busy:empty { display: none; }
-.topbar .busy + .user { margin-left: 16px; }
+.topbar .busy:not(:empty) + .user { margin-left: 16px; }
 body.is-busy .btn.primary { opacity: .6; pointer-events: none; }
 .topbar .user { margin-left: auto; color: var(--periwinkle); font-size: 13px; }
 
@@ -68,6 +68,8 @@ main { padding: 28px 32px 64px; max-width: 1440px; margin: 0 auto; }
 .v-fixed { background: var(--todo-bg); color: var(--todo-ink); }
 .v-new_term { background: var(--approve-bg); color: var(--approve-ink); }
 .v-invalid { background: var(--err-bg); color: var(--err-ink); }
+.conv-macro { background: var(--navy); color: #fff; }
+.conv-micro { background: #DCEBFF; color: #123E73; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
 .dot.to_build { background: var(--amber); } .dot.live { background: var(--teal); } .dot.validated { background: var(--ok-ink); } .dot.needs_approval { background: #8E3BC4; }
 
@@ -131,6 +133,15 @@ pre.code { background: var(--navy); color: #fff; border-radius: var(--r-small); 
 
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 10px 18px; border-radius: 999px; font-size: 14px; z-index: 20; }
 .toast.err { background: var(--err-ink); }
+
+/* crawl review */
+.progress { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.progress li { background: var(--white); border-radius: var(--r-small); padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.progress .bar { height: 4px; border-radius: 999px; background: var(--card); overflow: hidden; }
+.progress .bar i { display: block; height: 100%; background: var(--navy); transition: width .4s; }
+.sugg { display: flex; flex-direction: column; gap: 8px; }
+.sugg.rejected { opacity: .5; }
+.sugg.accepted { box-shadow: inset 0 0 0 2px var(--navy); }
 
 /* taxonomy */
 .tax-layout { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }

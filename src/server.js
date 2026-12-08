@@ -7,7 +7,9 @@ import { query, insert, insertMany, update, log, T } from './bq.js';
 import { iapUser, isTaxonomyAdmin } from './auth.js';
 import { saveScreenshot, streamScreenshot } from './storage.js';
 import { toCsv, toGtmSpec } from './export.js';
-import { checkEventName, checkParams, resolveProfile, toSnake } from './naming.js';
+import { runCrawlJob } from './jobs.js';
+import { checkEventName, checkParams, toSnake } from './naming.js';
+import { loadTaxonomy, resolved } from './taxonomy.js';
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
@@ -27,27 +29,6 @@ const now = () => new Date();
 const id = () => randomUUID();
 
 // ---------- taxonomy ----------
-
-let taxCache = { at: 0, data: null };
-async function loadTaxonomy(force = false) {
-  if (!force && taxCache.data && Date.now() - taxCache.at < 60_000) return taxCache.data;
-  const rows = await query(`SELECT * FROM ${T('taxonomy_current')}`);
-  const profiles = rows.map(r => ({
-    profile_id: r.profile_id, version: Number(r.version), name: r.name, extends: r.extends,
-    objects: JSON.parse(r.objects_json || '[]'), params: JSON.parse(r.params_json || '[]'),
-    verbs: (r.verbs || '').split(',').filter(Boolean), notes: r.notes, created_by: r.created_by, created_at: r.created_at
-  }));
-  const verbs = profiles.find(p => p.profile_id === 'core')?.verbs || profiles[0]?.verbs || [];
-  taxCache = { at: Date.now(), data: { profiles, verbs } };
-  return taxCache.data;
-}
-
-async function resolved(profileId) {
-  const { profiles, verbs } = await loadTaxonomy();
-  const p = profiles.find(x => x.profile_id === profileId);
-  if (!p) throw Object.assign(new Error(`Unknown market profile ${profileId}`), { status: 400 });
-  return { resolved: resolveProfile(p, profiles), verbs, version: p.version };
-}
 
 app.get('/api/me', (req, res) => res.json({ email: req.user, taxonomyAdmin: isTaxonomyAdmin(req.user) }));
 
@@ -109,31 +90,38 @@ app.get('/api/plans', wrap(async (req, res) => {
 }));
 
 app.post('/api/plans', wrap(async (req, res) => {
-  const b = req.body || {};
-  if (!b.title || !b.profile_id) return res.status(400).json({ error: 'title and profile_id are required' });
+  res.status(201).json(await createPlan(req.body || {}, req.user));
+}));
+
+async function createPlan(b, user) {
+  if (!b.title || !b.profile_id) throw Object.assign(new Error('title and profile_id are required'), { status: 400 });
   const { version } = await resolved(b.profile_id);
   const plan = {
     plan_id: id(), title: b.title, client: b.client || '', site_url: b.site_url || '',
     profile_id: b.profile_id, taxonomy_version: version, status: 'draft', version_label: 'v0.1',
-    created_by: req.user, created_at: now(), updated_by: req.user, updated_at: now(), deleted: false
+    created_by: user, created_at: now(), updated_by: user, updated_at: now(), deleted: false
   };
   await insert('plans', plan);
   // Start every plan with the usual journey skeleton, so the journey view is never empty.
-  const skeleton = (b.stages && b.stages.length ? b.stages : ['Discover', 'Consider', 'Apply', 'Convert']);
+  const skeleton = b.skeleton === false ? [] : (b.stages && b.stages.length ? b.stages : ['Discover', 'Consider', 'Apply', 'Convert']);
   await insertMany('pages', skeleton.map((stage, i) => ({
     page_id: id(), plan_id: plan.plan_id, name: stage === 'Discover' ? 'Home' : `${stage} page`, url_pattern: '/',
-    stage, position: i, updated_by: req.user, updated_at: now(), deleted: false
+    stage, position: i, updated_by: user, updated_at: now(), deleted: false
   })));
-  await log(req.user, plan.plan_id, 'plan', plan.plan_id, 'create', b);
-  res.status(201).json(plan);
-}));
+  log(user, plan.plan_id, 'plan', plan.plan_id, 'create', b);
+  return plan;
+}
 
 async function loadPlan(planId) {
   const [plan] = await query(`SELECT * FROM ${T('plans')} WHERE plan_id = @id AND NOT IFNULL(deleted, FALSE)`, { id: planId });
   if (!plan) throw Object.assign(new Error('Plan not found'), { status: 404 });
   const pages = await query(`SELECT * FROM ${T('pages')} WHERE plan_id = @id AND NOT IFNULL(deleted, FALSE) ORDER BY position`, { id: planId });
   const events = await query(`SELECT * FROM ${T('events')} WHERE plan_id = @id AND NOT IFNULL(deleted, FALSE) ORDER BY position`, { id: planId });
-  return { plan, pages, events };
+  const [crawl] = await query(`
+    SELECT c.crawl_id, c.status, COUNTIF(s.status = 'pending') AS pending
+    FROM ${T('crawls')} c LEFT JOIN ${T('suggestions')} s USING (crawl_id)
+    WHERE c.plan_id = @id GROUP BY c.crawl_id, c.status, c.created_at ORDER BY c.created_at DESC LIMIT 1`, { id: planId });
+  return { plan, pages, events, crawl: crawl || null };
 }
 
 app.get('/api/plans/:id', wrap(async (req, res) => res.json(await loadPlan(req.params.id))));
@@ -203,7 +191,7 @@ function touchPlan(planId, user) {
   update('plans', planId, { updated_by: user, updated_at: now() }).catch(e => console.error('touchPlan failed', e.message));
 }
 
-const EVENT_FIELDS = ['page_id', 'name', 'trigger_desc', 'business_question', 'kpi', 'status', 'pin_x', 'pin_y', 'params', 'owner', 'destinations', 'notes', 'position'];
+const EVENT_FIELDS = ['page_id', 'name', 'trigger_desc', 'business_question', 'kpi', 'conversion_type', 'status', 'pin_x', 'pin_y', 'params', 'owner', 'destinations', 'notes', 'position'];
 const STATUSES = ['to_build', 'live', 'validated', 'needs_approval'];
 
 // Runs the naming check on every save. Formatting is fixed automatically; unknown terms are
@@ -229,6 +217,10 @@ async function prepareEvent(planId, body) {
     delete f.params;
   }
   if (f.status && !STATUSES.includes(f.status)) throw Object.assign(new Error('Unknown status'), { status: 400 });
+  if (f.conversion_type !== undefined) {
+    if (!['', null, 'micro', 'macro'].includes(f.conversion_type)) throw Object.assign(new Error('conversion_type must be micro, macro or empty'), { status: 400 });
+    f.conversion_type = f.conversion_type || null;
+  }
   return { fields: f, check };
 }
 
@@ -259,6 +251,98 @@ app.delete('/api/events/:id', wrap(async (req, res) => {
   await update('events', req.params.id, { deleted: true, updated_by: req.user, updated_at: now() });
   await log(req.user, ev?.plan_id || null, 'event', req.params.id, 'delete');
   res.json({ ok: true });
+}));
+
+
+// ---------- crawls & AI suggestions ----------
+
+app.post('/api/crawls', wrap(async (req, res) => {
+  const b = req.body || {};
+  if (!b.permission) return res.status(400).json({ error: 'Confirm that the client gave permission to crawl the site.' });
+  let site;
+  try { site = new URL(b.site_url); } catch { return res.status(400).json({ error: 'Enter a full website URL, starting with https://' }); }
+  if (!/^https?:$/.test(site.protocol)) return res.status(400).json({ error: 'Only http(s) URLs can be crawled.' });
+  const host = site.hostname.replace(/^www\./, '');
+  const plan = await createPlan({
+    title: b.title || host, client: b.client || host, site_url: site.toString(), profile_id: b.profile_id, skeleton: false
+  }, req.user);
+  const crawl = {
+    crawl_id: id(), plan_id: plan.plan_id, site_url: site.toString(), profile_id: b.profile_id,
+    focus: JSON.stringify(Array.isArray(b.focus) ? b.focus.slice(0, 20) : []), hints: String(b.hints || '').slice(0, 4000),
+    gtm_id: String(b.gtm_id || '').trim(), max_pages: Math.min(Math.max(Number(b.max_pages) || 60, 1), 200),
+    skip_paths: String(b.skip_paths || ''), status: 'queued', pages_found: 0, templates_found: 0,
+    templates_total: 0, templates_analysed: 0, created_by: req.user, created_at: now(), updated_at: now()
+  };
+  await insert('crawls', crawl);
+  try {
+    await runCrawlJob(crawl.crawl_id);
+  } catch (e) {
+    console.error('starting crawler job failed', e.message);
+    await update('crawls', crawl.crawl_id, { status: 'failed', message: 'Could not start the crawler job: ' + (e.response?.data?.error?.message || e.message), updated_at: now() });
+  }
+  log(req.user, plan.plan_id, 'crawl', crawl.crawl_id, 'create', { site_url: crawl.site_url, focus: b.focus, hints: b.hints });
+  res.status(201).json({ crawl_id: crawl.crawl_id, plan_id: plan.plan_id });
+}));
+
+app.get('/api/crawls/:id', wrap(async (req, res) => {
+  const [crawl] = await query(`SELECT * FROM ${T('crawls')} WHERE crawl_id = @id`, { id: req.params.id });
+  if (!crawl) return res.status(404).json({ error: 'Crawl not found' });
+  const suggestions = ['done', 'failed'].includes(crawl.status)
+    ? await query(`SELECT * FROM ${T('suggestions')} WHERE crawl_id = @id ORDER BY page_id, position`, { id: req.params.id })
+    : [];
+  const pages = await query(`SELECT * FROM ${T('pages')} WHERE plan_id = @p AND NOT IFNULL(deleted, FALSE) ORDER BY position`, { p: crawl.plan_id });
+  res.json({ crawl, suggestions, pages });
+}));
+
+function suggestionToEvent(s, user) {
+  let params = [];
+  try { params = JSON.parse(s.params_json || '[]'); } catch { /* keep empty */ }
+  return {
+    name: s.name, page_id: s.page_id, trigger_desc: s.trigger_desc, business_question: s.business_question,
+    kpi: s.kpi, conversion_type: s.conversion_type || null, params, pin_x: s.pin_x, pin_y: s.pin_y, status: s.already_live ? 'live' : 'to_build',
+    notes: s.reason ? 'AI suggestion: ' + s.reason : ''
+  };
+}
+
+// Accept one or more suggestions: each becomes an event with event_id = suggestion_id.
+async function acceptSuggestions(ids, user) {
+  if (!ids.length) return [];
+  const rows = await query(`SELECT * FROM ${T('suggestions')} WHERE suggestion_id IN UNNEST(@ids) AND status = 'pending'`, { ids });
+  if (!rows.length) return [];
+  const events = [];
+  for (const s of rows) {
+    const { fields } = await prepareEvent(s.plan_id, suggestionToEvent(s, user));
+    events.push({ destinations: 'GA4, BigQuery', position: s.position ?? 99, ...fields, event_id: s.suggestion_id, plan_id: s.plan_id, updated_by: user, updated_at: now(), deleted: false });
+  }
+  for (let i = 0; i < events.length; i += 40) await insertMany('events', events.slice(i, i + 40));
+  await query(`UPDATE ${T('suggestions')} SET status = 'accepted', decided_by = @u, decided_at = CURRENT_TIMESTAMP() WHERE suggestion_id IN UNNEST(@ids)`,
+    { u: user, ids: rows.map(r => r.suggestion_id) });
+  touchPlan(rows[0].plan_id, user);
+  log(user, rows[0].plan_id, 'suggestion', rows.map(r => r.suggestion_id).join(','), 'accept');
+  return events.map(e => e.event_id);
+}
+
+app.post('/api/suggestions/:id/accept', wrap(async (req, res) => {
+  const ids = await acceptSuggestions([req.params.id], req.user);
+  if (!ids.length) return res.status(409).json({ error: 'Already decided' });
+  res.json({ event_id: ids[0] });
+}));
+
+app.post('/api/suggestions/:id/reject', wrap(async (req, res) => {
+  await query(`UPDATE ${T('suggestions')} SET status = 'rejected', decided_by = @u, decided_at = CURRENT_TIMESTAMP() WHERE suggestion_id = @id AND status = 'pending'`, { u: req.user, id: req.params.id });
+  res.json({ ok: true });
+}));
+
+app.post('/api/suggestions/:id/reopen', wrap(async (req, res) => {
+  await query(`UPDATE ${T('suggestions')} SET status = 'pending', decided_by = @u, decided_at = CURRENT_TIMESTAMP() WHERE suggestion_id = @id AND status = 'rejected'`, { u: req.user, id: req.params.id });
+  res.json({ ok: true });
+}));
+
+// Accept every pending suggestion whose name is valid in the taxonomy (new terms stay for review).
+app.post('/api/crawls/:id/accept-valid', wrap(async (req, res) => {
+  const rows = await query(`SELECT suggestion_id FROM ${T('suggestions')} WHERE crawl_id = @id AND status = 'pending' AND naming_verdict = 'valid'`, { id: req.params.id });
+  const ids = await acceptSuggestions(rows.map(r => r.suggestion_id), req.user);
+  res.json({ accepted: ids.length });
 }));
 
 // ---------- exports ----------

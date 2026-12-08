@@ -22,20 +22,41 @@ It runs on Cloud Run behind IAP, stores everything in BigQuery and keeps screens
   - CSV, which opens in Google Sheets or Excel.
   - A GTM-ready JSON spec with a dataLayer example per event.
   - PDF via the browser's print dialog.
+- **KPIs**: each event can be a *macro conversion* (the business goal itself, marked as a GA4 key event in the GTM spec) or a *micro conversion* (a meaningful step towards it). The KPIs tab lists them separately; the spec sheet and the exports carry the same column, and the AI draft suggests a classification.
 - **Changelog**: every create, update and delete is logged per plan.
+
+## Phase 2: plan from a website (crawl + AI draft)
+
+The "New plan from URL" screen starts the crawler, a Cloud Run job (`mpt-crawler`) running headless Chromium:
+
+1. **Crawl:** breadth-first, same site only. It respects robots.txt and your skip paths, stops at the page limit (default 60) and dismisses common cookie banners.
+2. **Templates:** URLs are grouped into page templates, e.g. `/vacatures/[slug]`. Up to 12 templates are analysed, starting with the home page and then the largest groups.
+3. **Capture:** for each template it takes a screenshot (top 3000 px) and a numbered list of interactive elements: forms, buttons, filters, outbound links (such as the ATS), contact links and CTAs.
+4. **Existing tracking:** GTM and GA4 ids and the events already in the dataLayer.
+5. **AI draft:** Claude on Vertex AI gets the screenshot, the elements, the existing tracking, your focus areas and hints, and the plan's taxonomy. It may only use names from that taxonomy. Every suggestion goes through the same naming check as manual edits, and gets a pin on the element it belongs to.
+6. **Review:** the review screen lets you accept, accept and edit, or reject each suggestion, or accept everything that fits the taxonomy in one go. New terms are never accepted automatically.
+
+Cost: one Claude call per template, so at most 12 per crawl.
 
 ## Deploy
 
-Requirements: the `gcloud` CLI, Node 20 or newer (for the one-time BigQuery setup) and owner rights on the project.
+Requirements: the `gcloud` CLI, Node 20 or newer, owner rights on the project, and Claude enabled in Vertex AI Model Garden.
 
 ```bash
 gcloud auth login
 gcloud auth application-default login
 
-PROJECT_ID=<talent-tracker-project> \
+PROJECT_ID=sg-internal-tools \
+VERTEX_MODEL=<model ID from the Claude page in Model Garden> \
+VERTEX_REGION=europe-west1 \
 TAXONOMY_ADMINS=you@smallgiants.nl \
 ./deploy.sh
 ```
+
+- `VERTEX_REGION` must be a region where that Claude model is enabled (or `global`).
+- The script is safe to re-run. It adds new BigQuery tables without touching existing data.
+- For several taxonomy admins, set them afterwards in the Cloud Run console. The comma in the value conflicts with gcloud's own separator.
+- **Automatic deploys from GitHub:** create a Cloud Build trigger on pushes to `main` that uses `cloudbuild.yaml` from the repo root. It builds one image and updates both the web app and the crawler job.
 
 The script does the following:
 
@@ -80,10 +101,6 @@ Rows are written with DML, not streaming inserts, so they can be edited right af
 
 ## Next phases
 
-- **Phase 2, website crawl and AI draft:**
-  - A Cloud Run job with Playwright that groups pages into templates, takes screenshots and reads the dataLayer and GTM tags already on the site.
-  - Claude on Vertex AI (EU region) drafts events based on the plan's market profile and the hints you give it.
-  - Suggestions land in a review screen. They go through the same naming check before they reach the plan.
 - **Phase 3, validation:** compare the plan with the GA4 export in BigQuery, so *Validated* is set automatically and missing or unexpected events are flagged.
 
 ## Naming convention

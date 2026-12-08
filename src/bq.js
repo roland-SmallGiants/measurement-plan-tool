@@ -26,7 +26,7 @@ export const SCHEMA = {
     key: 'event_id',
     cols: {
       event_id: 'STRING', plan_id: 'STRING', page_id: 'STRING', name: 'STRING', object: 'STRING', action: 'STRING',
-      naming_verdict: 'STRING', trigger_desc: 'STRING', business_question: 'STRING', kpi: 'STRING', status: 'STRING',
+      naming_verdict: 'STRING', trigger_desc: 'STRING', business_question: 'STRING', kpi: 'STRING', conversion_type: 'STRING', status: 'STRING',
       pin_x: 'FLOAT64', pin_y: 'FLOAT64', params_json: 'STRING', owner: 'STRING', destinations: 'STRING',
       notes: 'STRING', position: 'INT64', updated_by: 'STRING', updated_at: 'TIMESTAMP', deleted: 'BOOL'
     }
@@ -36,6 +36,25 @@ export const SCHEMA = {
     cols: {
       profile_id: 'STRING', version: 'INT64', name: 'STRING', extends: 'STRING', objects_json: 'STRING',
       params_json: 'STRING', verbs: 'STRING', status: 'STRING', notes: 'STRING', created_by: 'STRING', created_at: 'TIMESTAMP'
+    }
+  },
+  crawls: {
+    key: 'crawl_id',
+    cols: {
+      crawl_id: 'STRING', plan_id: 'STRING', site_url: 'STRING', profile_id: 'STRING', focus: 'STRING', hints: 'STRING',
+      gtm_id: 'STRING', max_pages: 'INT64', skip_paths: 'STRING', status: 'STRING', pages_found: 'INT64',
+      templates_found: 'INT64', templates_total: 'INT64', templates_analysed: 'INT64', existing_json: 'STRING',
+      message: 'STRING', created_by: 'STRING', created_at: 'TIMESTAMP', updated_at: 'TIMESTAMP'
+    }
+  },
+  suggestions: {
+    key: 'suggestion_id',
+    cols: {
+      suggestion_id: 'STRING', crawl_id: 'STRING', plan_id: 'STRING', page_id: 'STRING', name: 'STRING',
+      naming_verdict: 'STRING', trigger_desc: 'STRING', business_question: 'STRING', kpi: 'STRING', conversion_type: 'STRING',
+      params_json: 'STRING', param_issues_json: 'STRING', reason: 'STRING', already_live: 'BOOL',
+      pin_x: 'FLOAT64', pin_y: 'FLOAT64', position: 'INT64', status: 'STRING', decided_by: 'STRING',
+      decided_at: 'TIMESTAMP', created_at: 'TIMESTAMP'
     }
   },
   changelog: {

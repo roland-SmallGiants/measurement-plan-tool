@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS `${PROJECT}.${DATASET}.events` (
   trigger_desc STRING,
   business_question STRING,
   kpi STRING,
+  conversion_type STRING,     -- macro (key event / main goal) | micro (step towards it) | NULL
   status STRING,              -- to_build | live | validated | needs_approval
   pin_x FLOAT64,              -- 0-1, relative to screenshot width
   pin_y FLOAT64,              -- 0-1, relative to screenshot height
@@ -86,6 +87,57 @@ CREATE TABLE IF NOT EXISTS `${PROJECT}.${DATASET}.changelog` (
 PARTITION BY DATE(ts)
 CLUSTER BY plan_id;
 
+CREATE TABLE IF NOT EXISTS `${PROJECT}.${DATASET}.crawls` (
+  crawl_id STRING NOT NULL,
+  plan_id STRING,
+  site_url STRING,
+  profile_id STRING,
+  focus STRING,               -- JSON array of focus areas
+  hints STRING,               -- free-text brief from the consultant
+  gtm_id STRING,
+  max_pages INT64,
+  skip_paths STRING,
+  status STRING,              -- queued | crawling | analysing | done | failed
+  pages_found INT64,
+  templates_found INT64,
+  templates_total INT64,      -- templates sent to Claude
+  templates_analysed INT64,
+  existing_json STRING,       -- tag ids and dataLayer events found on the site
+  message STRING,
+  created_by STRING,
+  created_at TIMESTAMP,
+  updated_at TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS `${PROJECT}.${DATASET}.suggestions` (
+  suggestion_id STRING NOT NULL, -- becomes the event_id when accepted
+  crawl_id STRING,
+  plan_id STRING,
+  page_id STRING,
+  name STRING,
+  naming_verdict STRING,
+  trigger_desc STRING,
+  business_question STRING,
+  kpi STRING,
+  conversion_type STRING,
+  params_json STRING,
+  param_issues_json STRING,
+  reason STRING,              -- why Claude suggested it
+  already_live BOOL,
+  pin_x FLOAT64,
+  pin_y FLOAT64,
+  position INT64,
+  status STRING,              -- pending | accepted | rejected
+  decided_by STRING,
+  decided_at TIMESTAMP,
+  created_at TIMESTAMP
+)
+CLUSTER BY crawl_id;
+
+-- Columns added after the first release (no-ops when they already exist).
+ALTER TABLE `${PROJECT}.${DATASET}.events` ADD COLUMN IF NOT EXISTS conversion_type STRING;
+ALTER TABLE `${PROJECT}.${DATASET}.suggestions` ADD COLUMN IF NOT EXISTS conversion_type STRING;
+
 -- Handy view for reporting: current taxonomy per profile.
 CREATE OR REPLACE VIEW `${PROJECT}.${DATASET}.taxonomy_current` AS
 SELECT * EXCEPT(rn) FROM (
@@ -98,7 +150,7 @@ SELECT * EXCEPT(rn) FROM (
 CREATE OR REPLACE VIEW `${PROJECT}.${DATASET}.event_params_flat` AS
 SELECT
   p.client, p.title AS plan_title, p.profile_id, pg.name AS page_name, pg.stage,
-  e.event_id, e.name AS event_name, e.status, e.kpi,
+  e.event_id, e.name AS event_name, e.status, e.kpi, e.conversion_type,
   JSON_VALUE(prm, '$.name') AS param_name,
   JSON_VALUE(prm, '$.value_example') AS param_value_example
 FROM `${PROJECT}.${DATASET}.events` e

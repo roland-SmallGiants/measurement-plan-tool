@@ -1,0 +1,22 @@
+# Used by the GitHub trigger: builds one image, then updates the web app and the crawler job.
+# Service settings (env vars, service account, IAP) stay as deploy.sh set them.
+substitutions:
+  _REGION: europe-west4
+  _SERVICE: measurement-plan-tool
+  _JOB: mpt-crawler
+  _REPO: mpt
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ['build', '-t', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/app:$SHORT_SHA', '.']
+  - name: gcr.io/cloud-builders/docker
+    args: ['push', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/app:$SHORT_SHA']
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: ['run', 'services', 'update', '${_SERVICE}', '--region=${_REGION}', '--image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/app:$SHORT_SHA']
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: ['run', 'jobs', 'update', '${_JOB}', '--region=${_REGION}', '--image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/app:$SHORT_SHA']
+images:
+  - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/app:$SHORT_SHA'
+options:
+  logging: CLOUD_LOGGING_ONLY
