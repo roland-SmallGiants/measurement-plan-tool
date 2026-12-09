@@ -64,3 +64,9 @@ test('params: missing required', () => {
   const issues = checkParams([{ name: 'vacancy_id' }], ev, wb);
   assert.ok(issues.some(i => i.param === 'apply_method' && i.msg.startsWith('Required')));
 });
+
+test('params: dynamic values pass the enum check', () => {
+  const ev = checkEventName('cta_click', wb, VERBS);
+  const issues = checkParams([{ name: 'cta_text', value_example: '{{click_text}}' }, { name: 'cta_location', value_example: '{{page_path}}' }], ev, wb);
+  assert.ok(!issues.some(i => i.level === 'error'));
+});

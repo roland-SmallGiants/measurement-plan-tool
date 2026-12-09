@@ -1,5 +1,5 @@
 import { checkEventName, checkParams, resolveProfile, toSnake } from '/naming.js';
-import { METHODS, defaultMethod, methodOf, attributeSnippet, dataLayerSnippet } from '/implementation.js';
+import { METHODS, DYNAMIC, defaultMethod, methodOf, attrName, attributeSnippet, dataLayerSnippet } from '/implementation.js';
 
 // ---------- helpers ----------
 const $app = document.getElementById('app');
@@ -433,15 +433,17 @@ function openEventEditor(ev, defaults = {}) {
           <option value="macro" ${e.conversion_type === 'macro' ? 'selected' : ''}>Macro conversion (key event)</option></select></label>
         <label class="f">Owner<input name="owner" value="${esc(e.owner)}"></label>
         <label class="f">Destinations<input name="destinations" value="${esc(e.destinations)}"></label>
-        <div class="full">
-          <div class="row"><h3>Parameters</h3><span class="spacer"></span><button type="button" class="btn" id="req-params">Add required</button><button type="button" class="btn" id="add-param">+ Parameter</button></div>
-          <table class="params-table"><tbody id="params"></tbody></table>
+        <section class="full dev-block">
+          <label class="f">1. Implementation for developers<select name="implementation" id="impl">
+            ${Object.entries(METHODS).map(([k, v]) => `<option value="${k}" ${methodOf(e) === k ? 'selected' : ''}>${v}${k === 'data_attribute' ? ' (preferred for clicks)' : ''}</option>`).join('')}</select></label>
+          <div class="row"><h3>2. Fields</h3><span class="spacer"></span><button type="button" class="btn" id="add-param">+ Field</button></div>
+          <p class="muted" id="fields-hint" style="margin:0"></p>
+          <table class="params-table"><thead><tr><th>Parameter</th><th id="key-col">Attribute</th><th>Value</th><th></th></tr></thead><tbody id="params"></tbody></table>
           <datalist id="param-sugg">${[...r.params.values()].map(p => `<option value="${esc(p.name)}">${esc(p.type)}${p.values ? ': ' + esc(p.values.join(' | ')) : ''}</option>`).join('')}</datalist>
           <div id="param-issues"></div>
-        </div>
-        <label class="f full">Implementation for developers<select name="implementation" id="impl">
-          ${Object.entries(METHODS).map(([k, v]) => `<option value="${k}" ${methodOf(e) === k ? 'selected' : ''}>${v}${k === 'data_attribute' ? ' (preferred for clicks)' : ''}</option>`).join('')}</select></label>
-        <div class="full impl-box" id="impl-box"></div>
+          <h3>3. Code for developers</h3>
+          <div class="impl-box" id="impl-box"></div>
+        </section>
         <label class="f full">Notes<textarea name="notes">${esc(e.notes)}</textarea></label>
         <div class="row full">${ev ? '<button type="button" class="btn danger" id="del-ev">Delete</button>' : ''}<span class="spacer"></span><button class="btn primary">Save event</button></div>
       </form>
@@ -450,54 +452,89 @@ function openEventEditor(ev, defaults = {}) {
   const form = document.getElementById('ev-form');
   const nameIn = form.elements.name;
 
+  const valueOptions = name => {
+    const def = r.params.get(toSnake(name));
+    return [...(def?.values || []), ...Object.keys(DYNAMIC)];
+  };
+
   function renderParams() {
+    const m = document.getElementById('impl').value;
+    document.getElementById('key-col').textContent = m === 'datalayer' ? 'dataLayer key' : 'Attribute';
     document.getElementById('params').innerHTML = plist.map((p, i) => `
-      <tr><td><input list="param-sugg" data-i="${i}" data-k="name" value="${esc(p.name)}" placeholder="name" aria-label="Parameter name"></td>
-      <td><input data-i="${i}" data-k="value_example" value="${esc(p.value_example)}" placeholder="example value" aria-label="Example value"></td>
-      <td><button type="button" class="btn ghost" data-del="${i}" aria-label="Remove parameter">×</button></td></tr>`).join('');
-    document.querySelectorAll('#params input').forEach(inp => inp.oninput = () => { plist[inp.dataset.i][inp.dataset.k] = inp.value; refresh(); });
-    document.querySelectorAll('#params [data-del]').forEach(b => b.onclick = () => { plist.splice(Number(b.dataset.del), 1); renderParams(); refresh(); });
+      <tr><td><input list="param-sugg" data-i="${i}" data-k="name" value="${esc(p.name)}" placeholder="parameter" aria-label="Parameter name" ${p.required ? 'readonly' : ''}>
+        ${p.required ? '<span class="req">required</span>' : ''}</td>
+      <td><code class="muted key">${esc(p.name ? (m === 'datalayer' ? toSnake(p.name) : attrName(toSnake(p.name))) : '')}</code></td>
+      <td><input list="vals-${i}" data-i="${i}" data-k="value_example" value="${esc(p.value_example)}" placeholder="fixed value or {{click_text}}" aria-label="Value for ${esc(p.name)}">
+        <datalist id="vals-${i}">${valueOptions(p.name).map(v => `<option value="${esc(v)}">${esc(DYNAMIC[v] || '')}</option>`).join('')}</datalist></td>
+      <td>${p.required ? '' : `<button type="button" class="btn ghost" data-del="${i}" aria-label="Remove parameter">×</button>`}</td></tr>`).join('');
+    document.querySelectorAll('#params input').forEach(inp => inp.oninput = () => {
+      plist[inp.dataset.i][inp.dataset.k] = inp.value;
+      if (inp.dataset.k === 'name') { renderParams(); const n = document.querySelector(`#params input[data-i="${inp.dataset.i}"][data-k="name"]`); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
+      refresh(false);
+    });
+    document.querySelectorAll('#params [data-del]').forEach(b => b.onclick = () => { plist.splice(Number(b.dataset.del), 1); renderParams(); refresh(false); });
   }
 
-  function refresh() {
+  // Required fields follow the event's object: added automatically, marked, and not removable.
+  let lastObject = null;
+  function syncRequired(c) {
+    const obj = c.object && r.objects.get(c.object);
+    const req = obj ? (obj.required_params || []) : [];
+    if ((c.object || null) === lastObject) return false;
+    lastObject = c.object || null;
+    plist = plist.filter(p => !(p.required && !req.includes(p.name) && !p.value_example));
+    plist.forEach(p => { p.required = req.includes(p.name); });
+    for (const n of req) if (!plist.some(p => p.name === n)) plist.push({ name: n, value_example: '', required: true });
+    plist.sort((x, y) => (y.required ? 1 : 0) - (x.required ? 1 : 0));
+    return true;
+  }
+
+  function refresh(rerenderParams = true) {
     const c = checkEventName(nameIn.value, r, verbs);
     const label = { valid: 'Valid', fixed: 'Will be saved as ' + c.name, new_term: 'New term · needs approval', invalid: 'Invalid' }[c.verdict];
     const box = document.getElementById('name-check');
     box.className = 'full check-box v-' + c.verdict;
     box.innerHTML = nameIn.value ? `<b>${esc(label)}</b>${c.messages.map(m => `<span>${esc(m)}</span>`).join('')}` : '<span>Pick a suggestion or type object_action.</span>';
-    const issues = checkParams(plist.filter(p => p.name), c, r);
-    document.getElementById('param-issues').innerHTML = issues.map(i => `<div class="issue ${esc(i.level)}">${esc(i.param ? i.param + ': ' : '')}${esc(i.msg)}</div>`).join('');
     // New events: follow the default for the action until someone picks a method by hand.
     const sel = document.getElementById('impl');
     if (!ev && !implTouched && c.action) sel.value = defaultMethod(c.action);
+    const m = sel.value;
+    if (syncRequired(c) || rerenderParams) renderParams();
+    // Keep the key column in step with the chosen method.
+    document.getElementById('key-col').textContent = m === 'datalayer' ? 'dataLayer key' : 'Attribute';
+    document.querySelectorAll('#params tr').forEach((tr, i) => {
+      const k = tr.querySelector('code.key');
+      const n = plist[i] && plist[i].name ? toSnake(plist[i].name) : '';
+      if (k) k.textContent = n ? (m === 'datalayer' ? n : attrName(n)) : '';
+    });
+    const issues = checkParams(plist.filter(p => p.name), c, r).filter(i => !(i.msg.startsWith('Required') && plist.some(p => p.name === i.param)));
+    const empty = plist.filter(p => p.required && !p.value_example).map(p => p.name);
+    document.getElementById('param-issues').innerHTML = issues.map(i => `<div class="issue ${esc(i.level)}">${esc(i.param ? i.param + ': ' : '')}${esc(i.msg)}</div>`).join('')
+      + (empty.length ? `<div class="issue fix">Fill in a value for: ${esc(empty.join(', '))}</div>` : '');
+    document.getElementById('fields-hint').textContent = c.object && r.objects.get(c.object)
+      ? `Required by the taxonomy for ${c.object}. Use a fixed value, or ${Object.keys(DYNAMIC).join(', ')} for values taken from the page.`
+      : 'Choose a valid event name to see the required fields.';
     const ps = plist.filter(p => p.name).map(p => ({ ...p, name: toSnake(p.name) }));
-    const attr = `<div><b>Data attribute on the element</b><span class="muted"> · add to the clicked element; one GTM listener does the rest</span><pre class="code"></pre></div>`;
+    const attr = `<div><b>Data attributes</b><span class="muted"> · on the clicked element; one GTM listener does the rest</span><pre class="code"></pre></div>`;
     const dl = `<div><b>dataLayer push</b><span class="muted"> · the site pushes the event itself</span><pre class="code"></pre></div>`;
     const ibox = document.getElementById('impl-box');
-    const m = sel.value;
     ibox.innerHTML = m === 'datalayer' ? dl
       : m === 'data_attribute' ? attr + `<details><summary class="muted">Alternative for developers: dataLayer push</summary>${dl}</details>`
-      : `<p class="muted" style="margin:0">Developers pick one of these; both reach GTM as the same event.</p>${attr}${dl}`;
-    const pres = ibox.querySelectorAll('pre');
+      : `<p class="muted" style="margin:0">Developers pick one; both reach GTM as the same event.</p>${attr}${dl}`;
     const texts = m === 'datalayer' ? [dataLayerSnippet(c.name, ps)] : [attributeSnippet(c.name, ps), dataLayerSnippet(c.name, ps)];
-    pres.forEach((p, i) => { p.textContent = texts[i]; });
+    ibox.querySelectorAll('pre').forEach((p, i) => { p.textContent = texts[i]; });
   }
 
-  nameIn.oninput = refresh;
+  nameIn.oninput = () => refresh(false);
   let implTouched = false;
   document.getElementById('impl').onchange = () => { implTouched = true; refresh(); };
-  document.getElementById('add-param').onclick = () => { plist.push({ name: '', value_example: '' }); renderParams(); refresh(); };
-  document.getElementById('req-params').onclick = () => {
-    const c = checkEventName(nameIn.value, r, verbs);
-    const o = c.object && r.objects.get(c.object);
-    if (!o) return toast('Choose a valid event name first', true);
-    for (const n of o.required_params || []) if (!plist.some(p => p.name === n)) plist.push({ name: n, value_example: '' });
-    renderParams(); refresh();
-  };
+  document.getElementById('add-param').onclick = () => { plist.push({ name: '', value_example: '' }); renderParams(); refresh(false); };
   document.getElementById('close').onclick = closeDrawer;
   document.getElementById('back').onclick = closeDrawer;
   form.onkeydown = k => { if (k.key === 'Escape') closeDrawer(); };
-  renderParams(); refresh(); nameIn.focus();
+  lastObject = checkEventName(nameIn.value, r, verbs).object || null;
+  { const o = lastObject && r.objects.get(lastObject); const req = o ? o.required_params || [] : []; plist.forEach(p => { p.required = req.includes(p.name); }); for (const n of req) if (!plist.some(p => p.name === n)) plist.push({ name: n, value_example: '', required: true }); }
+  refresh(); nameIn.focus();
 
   if (ev) document.getElementById('del-ev').onclick = async () => {
     if (!confirm(`Delete ${ev.name}?`)) return;
@@ -509,7 +546,7 @@ function openEventEditor(ev, defaults = {}) {
     s.preventDefault();
     const body = Object.fromEntries(new FormData(form));
     body.page_id = body.page_id || null;
-    body.params = plist.filter(p => p.name);
+    body.params = plist.filter(p => p.name).map(({ name, value_example, description }) => ({ name, value_example, ...(description ? { description } : {}) }));
     if (!ev) { body.pin_x = e.pin_x ?? null; body.pin_y = e.pin_y ?? null; }
     try {
       const res = ev

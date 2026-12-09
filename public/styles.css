@@ -135,6 +135,11 @@ pre.code { background: var(--navy); color: #fff; border-radius: var(--r-small); 
 .toast.err { background: var(--err-ink); }
 
 /* implementation snippets */
+.dev-block { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--hairline); padding-top: 14px; }
+.params-table th { background: none; color: var(--ink-muted); font-size: 12px; padding: 0 4px 4px; }
+.params-table .key { font-size: 12px; white-space: nowrap; }
+.params-table input[readonly] { background: var(--surface); }
+.req { font-size: 11px; color: var(--ink-muted); }
 .impl-box { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .impl-box pre { margin-top: 6px; }
 .impl-box summary { cursor: pointer; margin-bottom: 6px; }

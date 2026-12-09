@@ -12,11 +12,11 @@ test('clicks default to data attributes, the rest to dataLayer', () => {
 
 test('attribute names and snippets', () => {
   assert.equal(attrName('cta_text'), 'data-track-cta-text');
-  const html = attributeSnippet('cta_click', [{ name: 'cta_text', value_example: 'Over "ons"' }, { name: 'cta_location' }]);
-  assert.ok(html.includes('data-track-event="cta_click"'));
-  assert.ok(html.includes('data-track-cta-text="Over &quot;ons&quot;"'));
-  assert.ok(html.includes('data-track-cta-location="…"'));
-  assert.ok(dataLayerSnippet('cta_click', [{ name: 'cta_text', value_example: 'x' }]).includes('"cta_text": "x"'));
+  const html = attributeSnippet('cta_click', [{ name: 'cta_text', value_example: '{{click_text}}' }, { name: 'cta_location', value_example: 'card' }, { name: 'x' }]);
+  assert.equal(html, 'data-track-event="cta_click"\ndata-track-cta-text="{{click_text}}"\ndata-track-cta-location="card"\ndata-track-x="…"');
+  const dl = dataLayerSnippet('cta_click', [{ name: 'cta_text', value_example: '{{click_text}}' }, { name: 'cta_location', value_example: 'card' }]);
+  assert.ok(dl.includes('cta_text: "{{click_text}}" /* text of the clicked element */'));
+  assert.ok(dl.includes('cta_location: "card"'));
 });
 
 test('GTM spec includes listener only when needed, and both options for clicks', () => {

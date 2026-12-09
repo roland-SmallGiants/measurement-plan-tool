@@ -104,7 +104,8 @@ export function checkParams(params, eventCheck, resolved) {
     seen.add(n);
     const def = resolved.params.get(n);
     if (!def) { issues.push({ level: 'new_term', param: n, msg: 'Not in the parameter dictionary.' }); continue; }
-    if (def.type === 'enum' && p.value_example && !def.values.includes(p.value_example)) {
+    const dynamic = /^\{\{[a-z_]+\}\}$/.test(String(p.value_example || '').trim());
+    if (def.type === 'enum' && p.value_example && !dynamic && !def.values.includes(p.value_example)) {
       issues.push({ level: 'error', param: n, msg: `"${p.value_example}" is not allowed (${def.values.join(' | ')}).` });
     }
   }
