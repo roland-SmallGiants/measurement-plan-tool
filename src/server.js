@@ -10,6 +10,7 @@ import { toCsv, toGtmSpec } from './export.js';
 import { runCrawlJob } from './jobs.js';
 import { checkEventName, checkParams, toSnake } from './naming.js';
 import { loadTaxonomy, resolved } from './taxonomy.js';
+import { METHODS, defaultMethod } from './implementation.js';
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
@@ -23,6 +24,7 @@ app.use(iapUser);
 app.use(express.static(pub));
 // The naming check runs in the browser too, from the very same file.
 app.get('/naming.js', (req, res) => res.sendFile('naming.js', { root: src }));
+app.get('/implementation.js', (req, res) => res.sendFile('implementation.js', { root: src }));
 
 const wrap = fn => (req, res, next) => fn(req, res, next).catch(next);
 const now = () => new Date();
@@ -191,7 +193,7 @@ function touchPlan(planId, user) {
   update('plans', planId, { updated_by: user, updated_at: now() }).catch(e => console.error('touchPlan failed', e.message));
 }
 
-const EVENT_FIELDS = ['page_id', 'name', 'trigger_desc', 'business_question', 'kpi', 'conversion_type', 'status', 'pin_x', 'pin_y', 'params', 'owner', 'destinations', 'notes', 'position'];
+const EVENT_FIELDS = ['page_id', 'name', 'trigger_desc', 'business_question', 'kpi', 'conversion_type', 'implementation', 'status', 'pin_x', 'pin_y', 'params', 'owner', 'destinations', 'notes', 'position'];
 const STATUSES = ['to_build', 'live', 'validated', 'needs_approval'];
 
 // Runs the naming check on every save. Formatting is fixed automatically; unknown terms are
@@ -217,6 +219,10 @@ async function prepareEvent(planId, body) {
     delete f.params;
   }
   if (f.status && !STATUSES.includes(f.status)) throw Object.assign(new Error('Unknown status'), { status: 400 });
+  if (f.implementation !== undefined) {
+    if (f.implementation && !METHODS[f.implementation]) throw Object.assign(new Error('implementation must be data_attribute, datalayer or dev_choice'), { status: 400 });
+    f.implementation = f.implementation || null;
+  }
   if (f.conversion_type !== undefined) {
     if (!['', null, 'micro', 'macro'].includes(f.conversion_type)) throw Object.assign(new Error('conversion_type must be micro, macro or empty'), { status: 400 });
     f.conversion_type = f.conversion_type || null;
@@ -226,6 +232,7 @@ async function prepareEvent(planId, body) {
 
 app.post('/api/plans/:id/events', wrap(async (req, res) => {
   const { fields, check } = await prepareEvent(req.params.id, req.body);
+  if (!fields.implementation) fields.implementation = defaultMethod(fields.action);
   const ev = {
     status: 'to_build', destinations: 'GA4, BigQuery', position: 99, ...fields,
     event_id: id(), plan_id: req.params.id, updated_by: req.user, updated_at: now(), deleted: false
@@ -312,6 +319,7 @@ async function acceptSuggestions(ids, user) {
   const events = [];
   for (const s of rows) {
     const { fields } = await prepareEvent(s.plan_id, suggestionToEvent(s, user));
+    if (!fields.implementation) fields.implementation = defaultMethod(fields.action);
     events.push({ destinations: 'GA4, BigQuery', position: s.position ?? 99, ...fields, event_id: s.suggestion_id, plan_id: s.plan_id, updated_by: user, updated_at: now(), deleted: false });
   }
   for (let i = 0; i < events.length; i += 40) await insertMany('events', events.slice(i, i + 40));

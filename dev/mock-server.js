@@ -7,6 +7,7 @@ import { PROFILES, VERBS } from '../src/taxonomy-seed.js';
 import { checkEventName, checkParams, resolveProfile, toSnake } from '../src/naming.js';
 import { toCsv, toGtmSpec } from '../src/export.js';
 import { toSuggestions } from '../src/crawler/analyse.js';
+import { defaultMethod } from '../src/implementation.js';
 
 const root = new URL('..', import.meta.url);
 const db = {
@@ -57,6 +58,7 @@ function acceptMock(id) {
   if (!s || s.status !== 'pending') return;
   const plan = db.plans.find(pl => pl.plan_id === s.plan_id);
   const { f } = prepareEvent(plan, { name: s.name, page_id: s.page_id, conversion_type: s.conversion_type, trigger_desc: s.trigger_desc, business_question: s.business_question, kpi: s.kpi, params: JSON.parse(s.params_json), pin_x: s.pin_x, pin_y: s.pin_y, status: s.already_live ? 'live' : 'to_build', notes: 'AI suggestion: ' + s.reason });
+  if (!f.implementation) f.implementation = defaultMethod(f.action);
   db.events.push({ destinations: 'GA4, BigQuery', position: 99, ...f, event_id: id, plan_id: s.plan_id });
   s.status = 'accepted';
 }
@@ -101,7 +103,7 @@ const server = http.createServer(async (req, res) => {
   const m = (re) => p.match(re);
   try {
     if (!p.startsWith('/api/')) {
-      const file = p === '/' ? 'public/index.html' : p === '/naming.js' ? 'src/naming.js' : 'public' + p;
+      const file = p === '/' ? 'public/index.html' : p === '/naming.js' ? 'src/naming.js' : p === '/implementation.js' ? 'src/implementation.js' : 'public' + p;
       const type = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html';
       return send(res, 200, await readFile(new URL(file, root)), type);
     }
@@ -191,6 +193,7 @@ const server = http.createServer(async (req, res) => {
     if ((x = m(/^\/api\/plans\/([^/]+)\/events$/))) {
       const plan = db.plans.find(pl => pl.plan_id === x[1]);
       const { f, check } = prepareEvent(plan, await body(req));
+      if (!f.implementation) f.implementation = defaultMethod(f.action);
       const ev = { status: 'to_build', destinations: 'GA4, BigQuery', position: 99, ...f, event_id: randomUUID(), plan_id: x[1], updated_by: user, updated_at: now() };
       db.events.push(ev); log(x[1], 'event', ev.event_id, 'create', f);
       return send(res, 201, { event: ev, check });

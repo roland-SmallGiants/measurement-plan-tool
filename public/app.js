@@ -1,4 +1,5 @@
 import { checkEventName, checkParams, resolveProfile, toSnake } from '/naming.js';
+import { METHODS, defaultMethod, methodOf, attributeSnippet, dataLayerSnippet } from '/implementation.js';
 
 // ---------- helpers ----------
 const $app = document.getElementById('app');
@@ -237,7 +238,7 @@ function specHtml() {
       </select>
     </div>
     <div class="table-wrap"><table>
-      <thead><tr><th>Screenshot</th><th>Event</th><th>Trigger</th><th>Parameters</th><th>KPI</th><th>Conversion</th><th>Owner</th><th>Status</th></tr></thead>
+      <thead><tr><th>Screenshot</th><th>Event</th><th>Trigger</th><th>Parameters</th><th>KPI</th><th>Conversion</th><th>Implementation</th><th>Owner</th><th>Status</th></tr></thead>
       <tbody>${rows.map(e => {
         const pg = pageById.get(e.page_id);
         return `<tr class="clickable" data-ev="${esc(e.event_id)}" tabindex="0">
@@ -247,9 +248,10 @@ function specHtml() {
           <td><code class="muted">${esc(params(e).map(p => p.name).join(', '))}</code></td>
           <td>${esc(e.kpi)}</td>
           <td>${convPill(e.conversion_type)}</td>
+          <td class="muted">${esc(METHODS[methodOf(e)])}</td>
           <td class="muted">${esc(e.owner)}</td>
           <td>${pill(e.status)}</td></tr>`;
-      }).join('') || '<tr><td colspan="8" class="muted">No events match.</td></tr>'}</tbody>
+      }).join('') || '<tr><td colspan="9" class="muted">No events match.</td></tr>'}</tbody>
     </table></div>`;
 }
 
@@ -437,7 +439,9 @@ function openEventEditor(ev, defaults = {}) {
           <datalist id="param-sugg">${[...r.params.values()].map(p => `<option value="${esc(p.name)}">${esc(p.type)}${p.values ? ': ' + esc(p.values.join(' | ')) : ''}</option>`).join('')}</datalist>
           <div id="param-issues"></div>
         </div>
-        <div class="full"><h3>dataLayer push</h3><pre class="code" id="dl"></pre></div>
+        <label class="f full">Implementation for developers<select name="implementation" id="impl">
+          ${Object.entries(METHODS).map(([k, v]) => `<option value="${k}" ${methodOf(e) === k ? 'selected' : ''}>${v}${k === 'data_attribute' ? ' (preferred for clicks)' : ''}</option>`).join('')}</select></label>
+        <div class="full impl-box" id="impl-box"></div>
         <label class="f full">Notes<textarea name="notes">${esc(e.notes)}</textarea></label>
         <div class="row full">${ev ? '<button type="button" class="btn danger" id="del-ev">Delete</button>' : ''}<span class="spacer"></span><button class="btn primary">Save event</button></div>
       </form>
@@ -463,11 +467,25 @@ function openEventEditor(ev, defaults = {}) {
     box.innerHTML = nameIn.value ? `<b>${esc(label)}</b>${c.messages.map(m => `<span>${esc(m)}</span>`).join('')}` : '<span>Pick a suggestion or type object_action.</span>';
     const issues = checkParams(plist.filter(p => p.name), c, r);
     document.getElementById('param-issues').innerHTML = issues.map(i => `<div class="issue ${esc(i.level)}">${esc(i.param ? i.param + ': ' : '')}${esc(i.msg)}</div>`).join('');
-    const obj = { event: c.name || '…', ...Object.fromEntries(plist.filter(p => p.name).map(p => [toSnake(p.name), p.value_example || '…'])) };
-    document.getElementById('dl').textContent = 'dataLayer.push(' + JSON.stringify(obj, null, 2) + ');';
+    // New events: follow the default for the action until someone picks a method by hand.
+    const sel = document.getElementById('impl');
+    if (!ev && !implTouched && c.action) sel.value = defaultMethod(c.action);
+    const ps = plist.filter(p => p.name).map(p => ({ ...p, name: toSnake(p.name) }));
+    const attr = `<div><b>Data attribute on the element</b><span class="muted"> · add to the clicked element; one GTM listener does the rest</span><pre class="code"></pre></div>`;
+    const dl = `<div><b>dataLayer push</b><span class="muted"> · the site pushes the event itself</span><pre class="code"></pre></div>`;
+    const ibox = document.getElementById('impl-box');
+    const m = sel.value;
+    ibox.innerHTML = m === 'datalayer' ? dl
+      : m === 'data_attribute' ? attr + `<details><summary class="muted">Alternative for developers: dataLayer push</summary>${dl}</details>`
+      : `<p class="muted" style="margin:0">Developers pick one of these; both reach GTM as the same event.</p>${attr}${dl}`;
+    const pres = ibox.querySelectorAll('pre');
+    const texts = m === 'datalayer' ? [dataLayerSnippet(c.name, ps)] : [attributeSnippet(c.name, ps), dataLayerSnippet(c.name, ps)];
+    pres.forEach((p, i) => { p.textContent = texts[i]; });
   }
 
   nameIn.oninput = refresh;
+  let implTouched = false;
+  document.getElementById('impl').onchange = () => { implTouched = true; refresh(); };
   document.getElementById('add-param').onclick = () => { plist.push({ name: '', value_example: '' }); renderParams(); refresh(); };
   document.getElementById('req-params').onclick = () => {
     const c = checkEventName(nameIn.value, r, verbs);

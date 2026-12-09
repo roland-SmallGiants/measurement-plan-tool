@@ -1,0 +1,32 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { defaultMethod, methodOf, attrName, attributeSnippet, dataLayerSnippet } from '../src/implementation.js';
+import { toGtmSpec, toCsv } from '../src/export.js';
+
+test('clicks default to data attributes, the rest to dataLayer', () => {
+  assert.equal(defaultMethod('click'), 'data_attribute');
+  assert.equal(defaultMethod('submit'), 'datalayer');
+  assert.equal(methodOf({ action: 'click' }), 'data_attribute');
+  assert.equal(methodOf({ action: 'click', implementation: 'datalayer' }), 'datalayer');
+});
+
+test('attribute names and snippets', () => {
+  assert.equal(attrName('cta_text'), 'data-track-cta-text');
+  const html = attributeSnippet('cta_click', [{ name: 'cta_text', value_example: 'Over "ons"' }, { name: 'cta_location' }]);
+  assert.ok(html.includes('data-track-event="cta_click"'));
+  assert.ok(html.includes('data-track-cta-text="Over &quot;ons&quot;"'));
+  assert.ok(html.includes('data-track-cta-location="…"'));
+  assert.ok(dataLayerSnippet('cta_click', [{ name: 'cta_text', value_example: 'x' }]).includes('"cta_text": "x"'));
+});
+
+test('GTM spec includes listener only when needed, and both options for clicks', () => {
+  const plan = { title: 'S', client: 'A', profile_id: 'core' };
+  const click = { event_id: '1', name: 'cta_click', action: 'click', params_json: '[{"name":"cta_text"}]' };
+  const submit = { event_id: '2', name: 'form_submit', action: 'submit', params_json: '[]' };
+  const a = toGtmSpec(plan, [], [click, submit]);
+  assert.ok(a.gtm_setup.data_attributes.listener_tag.html.includes('data-track-event'));
+  assert.deepEqual(a.events.find(e => e.event === 'cta_click').implementation.options, ['data_attribute', 'datalayer']);
+  assert.equal(a.events.find(e => e.event === 'form_submit').implementation.preferred, 'datalayer');
+  assert.equal(toGtmSpec(plan, [], [submit]).gtm_setup, null);
+  assert.ok(toCsv(plan, [], [click]).includes('data-track-cta-text'));
+});

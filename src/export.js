@@ -1,8 +1,9 @@
 // Exports: CSV (opens in Google Sheets / Excel) and a GTM-ready JSON spec for developers.
+import { METHODS, methodOf, attributeSnippet, dataLayerSnippet, attrName, ATTR_EVENT, GTM_LISTENER } from './implementation.js';
 
 const CSV_COLS = [
   ['stage', 'Stage'], ['page', 'Page'], ['url_pattern', 'URL pattern'], ['name', 'Event'],
-  ['trigger_desc', 'Trigger'], ['params', 'Parameters'], ['kpi', 'KPI'], ['conversion', 'Conversion'],
+  ['trigger_desc', 'Trigger'], ['params', 'Parameters'], ['kpi', 'KPI'], ['conversion', 'Conversion'], ['implementation_label', 'Implementation'], ['attributes', 'Data attributes'],
   ['business_question', 'Business question'], ['status', 'Status'], ['owner', 'Owner'],
   ['destinations', 'Destinations'], ['notes', 'Notes']
 ];
@@ -33,6 +34,8 @@ export function planToRows(plan, pages, events) {
         page: pg.name || '',
         url_pattern: pg.url_pattern || '',
         conversion: e.conversion_type === 'macro' ? 'Macro conversion' : e.conversion_type === 'micro' ? 'Micro conversion' : '',
+        implementation_label: METHODS[methodOf(e)],
+        attributes: methodOf(e) === 'datalayer' ? '' : [ATTR_EVENT + '="' + e.name + '"', ...parseParams(e).map(p => attrName(p.name) + '="' + (p.value_example || '…') + '"')].join(' '),
         params: parseParams(e).map(p => p.name).join(', '),
         paramList: parseParams(e)
       };
@@ -54,6 +57,13 @@ export function toGtmSpec(plan, pages, events) {
       market_profile: plan.profile_id, taxonomy_version: plan.taxonomy_version,
       version: plan.version_label, exported_at: new Date().toISOString()
     },
+    gtm_setup: rows.some(r => methodOf(r) !== 'datalayer') ? {
+      data_attributes: {
+        how_it_works: `Developers add ${ATTR_EVENT}="<event name>" plus data-track-<parameter> attributes (underscores become hyphens) to the clicked element. One Custom HTML tag turns those clicks into dataLayer events, so GA4 tags are the same whether the site uses attributes or dataLayer.push().`,
+        listener_tag: { type: 'Custom HTML', trigger: 'All Pages (DOM Ready)', html: GTM_LISTENER }
+      },
+      ga4_tags: 'One GA4 Event tag per event (or one tag with {{Event}} as name), on a Custom Event trigger with the event name, parameters from Data Layer Variables.'
+    } : null,
     kpis: {
       macro_conversions: rows.filter(r => r.conversion_type === 'macro').map(r => ({ event: r.name, kpi: r.kpi || null })),
       micro_conversions: rows.filter(r => r.conversion_type === 'micro').map(r => ({ event: r.name, kpi: r.kpi || null }))
@@ -67,6 +77,12 @@ export function toGtmSpec(plan, pages, events) {
       url_pattern: r.url_pattern,
       trigger: r.trigger_desc,
       parameters: r.paramList.map(p => ({ name: p.name, example: p.value_example || null, description: p.description || null })),
+      implementation: {
+        preferred: methodOf(r),
+        options: methodOf(r) === 'datalayer' ? ['datalayer'] : ['data_attribute', 'datalayer'],
+        data_attribute_example: methodOf(r) === 'datalayer' ? null : attributeSnippet(r.name, r.paramList),
+        datalayer_example: dataLayerSnippet(r.name, r.paramList)
+      },
       datalayer_example: {
         event: r.name,
         ...Object.fromEntries(r.paramList.map(p => [p.name, p.value_example || '<' + p.name + '>']))

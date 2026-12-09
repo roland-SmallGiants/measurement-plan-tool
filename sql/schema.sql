@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS `${PROJECT}.${DATASET}.events` (
   business_question STRING,
   kpi STRING,
   conversion_type STRING,     -- macro (key event / main goal) | micro (step towards it) | NULL
+  implementation STRING,      -- data_attribute | datalayer | dev_choice (NULL = default: data_attribute for clicks)
   status STRING,              -- to_build | live | validated | needs_approval
   pin_x FLOAT64,              -- 0-1, relative to screenshot width
   pin_y FLOAT64,              -- 0-1, relative to screenshot height
@@ -137,6 +138,7 @@ CLUSTER BY crawl_id;
 -- Columns added after the first release (no-ops when they already exist).
 ALTER TABLE `${PROJECT}.${DATASET}.events` ADD COLUMN IF NOT EXISTS conversion_type STRING;
 ALTER TABLE `${PROJECT}.${DATASET}.suggestions` ADD COLUMN IF NOT EXISTS conversion_type STRING;
+ALTER TABLE `${PROJECT}.${DATASET}.events` ADD COLUMN IF NOT EXISTS implementation STRING;
 
 -- Handy view for reporting: current taxonomy per profile.
 CREATE OR REPLACE VIEW `${PROJECT}.${DATASET}.taxonomy_current` AS

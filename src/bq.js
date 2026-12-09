@@ -26,7 +26,7 @@ export const SCHEMA = {
     key: 'event_id',
     cols: {
       event_id: 'STRING', plan_id: 'STRING', page_id: 'STRING', name: 'STRING', object: 'STRING', action: 'STRING',
-      naming_verdict: 'STRING', trigger_desc: 'STRING', business_question: 'STRING', kpi: 'STRING', conversion_type: 'STRING', status: 'STRING',
+      naming_verdict: 'STRING', trigger_desc: 'STRING', business_question: 'STRING', kpi: 'STRING', conversion_type: 'STRING', implementation: 'STRING', status: 'STRING',
       pin_x: 'FLOAT64', pin_y: 'FLOAT64', params_json: 'STRING', owner: 'STRING', destinations: 'STRING',
       notes: 'STRING', position: 'INT64', updated_by: 'STRING', updated_at: 'TIMESTAMP', deleted: 'BOOL'
     }
