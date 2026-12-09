@@ -21,9 +21,10 @@ It runs on Cloud Run behind IAP, stores everything in BigQuery and keeps screens
 - **Exports**:
   - CSV, which opens in Google Sheets or Excel.
   - A GTM-ready JSON spec with a dataLayer example per event.
+  - A GTM container file to import (Admin → Import container → Merge): variables, triggers and a GA4 event tag per event, built from the plan.
   - PDF via the browser's print dialog.
 - **KPIs**: each event can be a *macro conversion* (the business goal itself, marked as a GA4 key event in the GTM spec) or a *micro conversion* (a meaningful step towards it). The KPIs tab lists them separately; the spec sheet and the exports carry the same column, and the AI draft suggests a classification.
-- **Implementation per event**: *data attribute on the element* (default for all `click` events), *dataLayer push* (default for everything else) or *developer's choice*. The editor shows the matching code for developers. Data attributes follow one fixed convention, `data-track-event="cta_click"` plus `data-track-<parameter>` (`cta_text` → `data-track-cta-text`). Required fields come from the taxonomy and appear automatically. Values can be fixed or taken from the page: `{{click_text}}`, `{{click_url}}`, `{{page_path}}` (the GTM listener fills these in at click time). One GTM Custom HTML tag (included in the GTM spec export) turns those clicks into dataLayer events, so GA4 tags are identical whichever option developers choose.
+- **Implementation per event**: *data attribute on the element* (default for all `click` events), *dataLayer push* (default for everything else) or *developer's choice*. The editor shows the matching code for developers. Data attributes follow one fixed convention, `data-track-event="cta_click"` plus `data-track-<parameter>` (`cta_text` → `data-track-cta-text`). Required fields come from the taxonomy and appear automatically. Values can be fixed or taken from the page: `{{click_text}}`, `{{click_url}}`, `{{page_path}}` (the GTM variables fill these in at click time). GTM reads them with Custom JavaScript variables (`DT - event`, `DT - cta_text`, …) that look up the attribute on the clicked element or its parent.
 - **Changelog**: every create, update and delete is logged per plan.
 
 ## Phase 2: plan from a website (crawl + AI draft)

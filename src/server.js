@@ -7,6 +7,7 @@ import { query, insert, insertMany, update, log, T } from './bq.js';
 import { iapUser, isTaxonomyAdmin } from './auth.js';
 import { saveScreenshot, streamScreenshot } from './storage.js';
 import { toCsv, toGtmSpec } from './export.js';
+import { toGtmContainer } from './gtm.js';
 import { runCrawlJob } from './jobs.js';
 import { checkEventName, checkParams, toSnake } from './naming.js';
 import { loadTaxonomy, resolved } from './taxonomy.js';
@@ -362,6 +363,13 @@ app.get('/api/plans/:id/export.csv', wrap(async (req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${fileName(plan)}.csv"`);
   res.send(toCsv(plan, pages, events));
+}));
+
+app.get('/api/plans/:id/export.gtm-container.json', wrap(async (req, res) => {
+  const { plan, events } = await loadPlan(req.params.id);
+  const id = String(req.query.measurement_id || '').trim();
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName(plan)}_gtm_container.json"`);
+  res.json(toGtmContainer(plan, events, /^G-[A-Z0-9]+$/i.test(id) ? { measurementId: id.toUpperCase() } : {}));
 }));
 
 app.get('/api/plans/:id/export.gtm.json', wrap(async (req, res) => {

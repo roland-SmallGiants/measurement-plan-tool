@@ -8,6 +8,7 @@ import { checkEventName, checkParams, resolveProfile, toSnake } from '../src/nam
 import { toCsv, toGtmSpec } from '../src/export.js';
 import { toSuggestions } from '../src/crawler/analyse.js';
 import { defaultMethod } from '../src/implementation.js';
+import { toGtmContainer } from '../src/gtm.js';
 
 const root = new URL('..', import.meta.url);
 const db = {
@@ -204,6 +205,10 @@ const server = http.createServer(async (req, res) => {
       const { f, check } = prepareEvent(db.plans.find(pl => pl.plan_id === ev.plan_id), await body(req));
       Object.assign(ev, f); log(ev.plan_id, 'event', ev.event_id, 'update', f);
       return send(res, 200, { ok: true, check });
+    }
+    if ((x = m(/^\/api\/plans\/([^/]+)\/export\.gtm-container\.json$/))) {
+      const plan = db.plans.find(pl => pl.plan_id === x[1]);
+      return send(res, 200, toGtmContainer(plan, live(db.events).filter(e => e.plan_id === x[1]), url.searchParams.get('measurement_id') ? { measurementId: url.searchParams.get('measurement_id') } : {}));
     }
     if ((x = m(/^\/api\/plans\/([^/]+)\/export\.(csv|gtm\.json)$/))) {
       const plan = db.plans.find(pl => pl.plan_id === x[1]);

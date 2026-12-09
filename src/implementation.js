@@ -1,9 +1,8 @@
 // How an event gets implemented on the site. Pure functions, served to the browser too (/implementation.js).
 //
 // Two options for developers:
-//   data_attribute: attributes on the clicked element; one GTM listener turns them into dataLayer events.
-//   datalayer:      the site calls dataLayer.push() itself.
-// Both arrive in GTM as the same dataLayer event, so the GA4 tags are identical either way.
+//   data_attribute: attributes on the clicked element; GTM variables read them on a click trigger (see gtm.js).
+//   datalayer:      the site calls dataLayer.push() itself; GTM reads Data Layer Variables on a custom event trigger.
 
 export const METHODS = {
   data_attribute: 'Data attribute on the element',
@@ -24,7 +23,7 @@ export function methodOf(event) {
 }
 
 // Values taken from the page instead of a fixed value. With data attributes developers can put these
-// literally in the attribute; the GTM listener fills them in at click time.
+// literally in the attribute; the GTM variable fills them in at click time.
 export const DYNAMIC = {
   '{{click_text}}': 'text of the clicked element',
   '{{click_url}}': 'link (href) of the clicked element',
@@ -52,28 +51,3 @@ export function dataLayerSnippet(name, params) {
   }
   return 'window.dataLayer = window.dataLayer || [];\ndataLayer.push({\n' + lines.join(',\n') + '\n});';
 }
-
-// One Custom HTML tag in GTM (trigger: All Pages / DOM Ready) that turns every click on an element
-// with data-track-event into a dataLayer event. Parameter attributes become parameters:
-// data-track-cta-text="Apply" -> cta_text: "Apply"; {{click_text}}, {{click_url}} and {{page_path}} are filled in.
-export const GTM_LISTENER = `<script>
-(function () {
-  document.addEventListener('click', function (e) {
-    var el = e.target && e.target.closest ? e.target.closest('[${ATTR_EVENT}]') : null;
-    if (!el) return;
-    var data = { event: el.getAttribute('${ATTR_EVENT}') };
-    for (var i = 0; i < el.attributes.length; i++) {
-      var a = el.attributes[i];
-      if (a.name.indexOf('${ATTR_PREFIX}') === 0 && a.name !== '${ATTR_EVENT}') {
-        var v = a.value;
-        if (v === '{{click_text}}') v = (el.innerText || el.value || '').replace(/\\s+/g, ' ').trim().slice(0, 100);
-        else if (v === '{{click_url}}') v = el.href || el.getAttribute('href') || '';
-        else if (v === '{{page_path}}') v = location.pathname;
-        data[a.name.slice(${ATTR_PREFIX.length}).replace(/-/g, '_')] = v;
-      }
-    }
-    window.dataLayer = window.dataLayer || [];
-    window.dataLayer.push(data);
-  }, true);
-})();
-</script>`;

@@ -1,5 +1,6 @@
 // Exports: CSV (opens in Google Sheets / Excel) and a GTM-ready JSON spec for developers.
-import { METHODS, methodOf, attributeSnippet, dataLayerSnippet, attrName, ATTR_EVENT, GTM_LISTENER } from './implementation.js';
+import { METHODS, methodOf, attributeSnippet, dataLayerSnippet, attrName, ATTR_EVENT } from './implementation.js';
+import { attributeVariables, CLICK_SELECTOR, varName, dlvName } from './gtm.js';
 
 const CSV_COLS = [
   ['stage', 'Stage'], ['page', 'Page'], ['url_pattern', 'URL pattern'], ['name', 'Event'],
@@ -57,13 +58,19 @@ export function toGtmSpec(plan, pages, events) {
       market_profile: plan.profile_id, taxonomy_version: plan.taxonomy_version,
       version: plan.version_label, exported_at: new Date().toISOString()
     },
-    gtm_setup: rows.some(r => methodOf(r) !== 'datalayer') ? {
-      data_attributes: {
-        how_it_works: `Developers add ${ATTR_EVENT}="<event name>" plus data-track-<parameter> attributes (underscores become hyphens) to the clicked element. One Custom HTML tag turns those clicks into dataLayer events, so GA4 tags are the same whether the site uses attributes or dataLayer.push().`,
-        listener_tag: { type: 'Custom HTML', trigger: 'All Pages (DOM Ready)', html: GTM_LISTENER }
-      },
-      ga4_tags: 'One GA4 Event tag per event (or one tag with {{Event}} as name), on a Custom Event trigger with the event name, parameters from Data Layer Variables.'
-    } : null,
+    gtm_setup: {
+      import_file: 'Use "GTM container (import)" in the tool for a file with all variables, triggers and GA4 tags below (Admin > Import container > Merge).',
+      data_attributes: rows.some(r => methodOf(r) !== 'datalayer') ? {
+        how_it_works: `Developers add ${ATTR_EVENT}="<event name>" and data-track-<parameter> attributes to the clicked element. GTM reads them with the Custom JavaScript variables below, on a Click - All Elements trigger.`,
+        variables: attributeVariables(rows),
+        trigger: { type: 'Click - All Elements', conditions: [`Click Element matches CSS selector ${CLICK_SELECTOR}`, `{{${varName('event')}}} equals <event name>`] },
+        built_in_variables: ['Click Element']
+      } : null,
+      datalayer: rows.some(r => methodOf(r) !== 'data_attribute') ? {
+        how_it_works: 'The site pushes the event to the dataLayer. GTM reads parameters with Data Layer Variables, on a Custom Event trigger per event.',
+        variables: [...new Set(rows.filter(r => methodOf(r) !== 'data_attribute').flatMap(r => r.paramList.map(p => p.name)))].sort().map(k => ({ name: dlvName(k), type: 'Data Layer Variable', key: k }))
+      } : null
+    },
     kpis: {
       macro_conversions: rows.filter(r => r.conversion_type === 'macro').map(r => ({ event: r.name, kpi: r.kpi || null })),
       micro_conversions: rows.filter(r => r.conversion_type === 'micro').map(r => ({ event: r.name, kpi: r.kpi || null }))

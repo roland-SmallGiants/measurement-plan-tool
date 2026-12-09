@@ -157,6 +157,7 @@ function planHeader(tab) {
       <div class="row no-print">
         <a class="btn" href="/api/plans/${id}/export.csv">Export CSV / Sheet</a>
         <a class="btn" href="/api/plans/${id}/export.gtm.json">GTM spec (JSON)</a>
+        <button class="btn" id="gtm-import">GTM container (import)</button>
         <button class="btn" onclick="window.print()">PDF</button>
         <button class="btn primary" id="add-event">+ New event</button>
       </div>
@@ -190,6 +191,12 @@ async function planView(tab) {
   else body = journeyHtml();
   $app.innerHTML = planHeader(tab) + body;
   document.getElementById('add-event').onclick = () => openEventEditor(null, {});
+  document.getElementById('gtm-import').onclick = () => {
+    const mid = prompt('GA4 measurement ID for this site (leave empty to fill in later in GTM)', 'G-');
+    if (mid === null) return;
+    const q = /^G-[A-Z0-9]+$/i.test(mid.trim()) ? '?measurement_id=' + encodeURIComponent(mid.trim()) : '';
+    location.href = `/api/plans/${state.plan.plan.plan_id}/export.gtm-container.json${q}`;
+  };
   bindPlanView(tab);
 }
 
@@ -515,7 +522,7 @@ function openEventEditor(ev, defaults = {}) {
       ? `Required by the taxonomy for ${c.object}. Use a fixed value, or ${Object.keys(DYNAMIC).join(', ')} for values taken from the page.`
       : 'Choose a valid event name to see the required fields.';
     const ps = plist.filter(p => p.name).map(p => ({ ...p, name: toSnake(p.name) }));
-    const attr = `<div><b>Data attributes</b><span class="muted"> · on the clicked element; one GTM listener does the rest</span><pre class="code"></pre></div>`;
+    const attr = `<div><b>Data attributes</b><span class="muted"> · on the clicked element; GTM reads them with variables</span><pre class="code"></pre></div>`;
     const dl = `<div><b>dataLayer push</b><span class="muted"> · the site pushes the event itself</span><pre class="code"></pre></div>`;
     const ibox = document.getElementById('impl-box');
     ibox.innerHTML = m === 'datalayer' ? dl

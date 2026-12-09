@@ -19,14 +19,14 @@ test('attribute names and snippets', () => {
   assert.ok(dl.includes('cta_location: "card"'));
 });
 
-test('GTM spec includes listener only when needed, and both options for clicks', () => {
+test('GTM spec has attribute variables only when needed, and both options for clicks', () => {
   const plan = { title: 'S', client: 'A', profile_id: 'core' };
   const click = { event_id: '1', name: 'cta_click', action: 'click', params_json: '[{"name":"cta_text"}]' };
   const submit = { event_id: '2', name: 'form_submit', action: 'submit', params_json: '[]' };
   const a = toGtmSpec(plan, [], [click, submit]);
-  assert.ok(a.gtm_setup.data_attributes.listener_tag.html.includes('data-track-event'));
+  assert.deepEqual(a.gtm_setup.data_attributes.variables.map(v => v.name), ['DT - event', 'DT - cta_text']);
   assert.deepEqual(a.events.find(e => e.event === 'cta_click').implementation.options, ['data_attribute', 'datalayer']);
   assert.equal(a.events.find(e => e.event === 'form_submit').implementation.preferred, 'datalayer');
-  assert.equal(toGtmSpec(plan, [], [submit]).gtm_setup, null);
+  assert.equal(toGtmSpec(plan, [], [submit]).gtm_setup.data_attributes, null);
   assert.ok(toCsv(plan, [], [click]).includes('data-track-cta-text'));
 });
